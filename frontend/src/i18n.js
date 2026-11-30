@@ -312,7 +312,7 @@ const messages = {
             loading: 'Betöltés',
             logOut: 'Kijelentkezés',
             admin: 'Admin',
-            worker: 'Munkatárs',
+            worker: 'Alkalmazott',
             language: 'Nyelv',
             lightMode: 'Váltás világos módra',
             darkMode: 'Váltás sötét módra',
@@ -320,7 +320,7 @@ const messages = {
         tabs: {
             entry: 'Új bejegyzés',
             completed: 'Elvégzett munkák',
-            workers: 'Munkatársak',
+            workers: 'Alkalmazottak',
         },
         common: {
             required: 'Ez a mező kötelező',
