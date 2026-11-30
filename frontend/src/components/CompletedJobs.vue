@@ -9,15 +9,14 @@
                 </div>
                 <div class="d-flex align-items-center gap-3">
                     <span class="fw-bold">{{ formatTotals(unpaidJobs) }}</span>
-                    <button
-                        type="button"
-                        class="btn btn-success btn-sm"
+                    <ConfirmButton
                         v-if="isAdmin"
+                        button-class="btn btn-success btn-sm"
                         :disabled="!unpaidJobs.length || busy"
-                        @click="markAllPaid"
+                        @confirm="markAllPaid"
                     >
                         Mark as paid
-                    </button>
+                    </ConfirmButton>
                 </div>
             </div>
             <p class="card-body text-body-secondary mb-0" v-if="!unpaidJobs.length">No unpaid jobs.</p>
@@ -26,15 +25,13 @@
                     <JobLine :job="job" />
                     <div class="d-flex align-items-center gap-3">
                         <span class="fw-semibold text-nowrap">{{ formatPrice(job.total, job.currency) }}</span>
-                        <button
-                            type="button"
-                            class="btn-close"
-                            title="Delete"
-                            aria-label="Delete"
+                        <ConfirmButton
                             v-if="!isAdmin"
+                            button-class="btn-close"
+                            title="Delete"
                             :disabled="busy"
-                            @click="removeJob(job)"
-                        ></button>
+                            @confirm="removeJob(job)"
+                        />
                     </div>
                 </li>
             </ul>
@@ -66,9 +63,9 @@
                         </li>
                     </ul>
                     <div class="px-3 py-2 border-top text-end" v-if="isAdmin">
-                        <button type="button" class="btn btn-outline-danger btn-sm" :disabled="busy" @click="undoPayment(batch)">
+                        <ConfirmButton button-class="btn btn-outline-danger btn-sm" :disabled="busy" @confirm="undoPayment(batch)">
                             Undo payment
-                        </button>
+                        </ConfirmButton>
                     </div>
                 </div>
             </div>
@@ -79,6 +76,7 @@
 <script setup>
 import { computed, h, ref } from 'vue';
 import { api } from '../api.js';
+import ConfirmButton from './ConfirmButton.vue';
 import {
     formatDateTime,
     formatPrice,
@@ -148,9 +146,6 @@ async function withBusy(action) {
 
 function markAllPaid() {
     const count = unpaidJobs.value.length;
-    if (!window.confirm(`Mark ${jobCount(count)} (${formatTotals(unpaidJobs.value)}) as paid?`)) {
-        return;
-    }
     withBusy(() => {
         return run(async () => {
             const payment = await api.markAllPaid();
@@ -166,9 +161,6 @@ function markAllPaid() {
 }
 
 function undoPayment(batch) {
-    if (!window.confirm(`Undo the payment from ${formatDateTime(batch.payment.paid_at)}? Its ${jobCount(batch.jobs.length)} will become unpaid again.`)) {
-        return;
-    }
     withBusy(() => {
         return run(async () => {
             await api.undoPayment(batch.payment.id);
@@ -184,9 +176,6 @@ function undoPayment(batch) {
 }
 
 function removeJob(job) {
-    if (!window.confirm(`Delete "${job.task_name}"?`)) {
-        return;
-    }
     withBusy(() => {
         return run(async () => {
             await api.deleteJob(job.id);

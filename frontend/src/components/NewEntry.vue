@@ -124,7 +124,7 @@ const SYMBOL_TO_CODE = { 'Ft': 'HUF', '€': 'EUR', '$': 'USD' };
 const REQUIRED = 'This field is required';
 
 const taskName = ref('');
-const completionDate = ref('');
+const completionDate = ref(todayString());
 const priceInput = ref('');
 const currency = ref(loadLastCurrency());
 const quantity = ref(1);
@@ -132,6 +132,14 @@ const setPrice = ref(null); // { amount, currency }
 
 const saving = ref(false);
 const submitted = ref(false); // field errors are shown only after the first save attempt
+
+// Today's date as YYYY-MM-DD in local time (toISOString would use UTC and can be off by a day)
+function todayString() {
+    const now = new Date();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${now.getFullYear()}-${month}-${day}`;
+}
 
 function loadLastCurrency() {
     const stored = loadSetting('lastCurrency', 'HUF');
