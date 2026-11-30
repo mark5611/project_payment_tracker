@@ -1,5 +1,55 @@
+// Calls to the FastAPI backend. Every call after login sends the sign-in token.
+
+const TOKEN_KEY = 'authToken';
+
+let token = readToken();
+let onUnauthorized = () => {};
+
+function readToken() {
+    try {
+        return localStorage.getItem(TOKEN_KEY);
+    }
+    catch (e) {
+        return null;
+    }
+}
+
+export function getToken() {
+    return token;
+}
+
+export function setToken(value) {
+    token = value;
+    try {
+        if (value) {
+            localStorage.setItem(TOKEN_KEY, value);
+        }
+        else {
+            localStorage.removeItem(TOKEN_KEY);
+        }
+    }
+    catch (e) {
+    }
+}
+
+// Called when the server says the token is no longer valid (e.g. logged out elsewhere)
+export function setUnauthorizedHandler(handler) {
+    onUnauthorized = handler;
+}
+
+export class ApiError extends Error {
+    constructor(method, url, status, detail) {
+        super(`${method} ${url} failed (${status}): ${detail}`);
+        this.status = status;
+        this.detail = detail;
+    }
+}
+
 async function request(method, url, body) {
     const options = { method, headers: {} };
+    if (token) {
+        options.headers['Authorization'] = `Bearer ${token}`;
+    }
     if (body !== undefined) {
         options.headers['Content-Type'] = 'application/json';
         options.body = JSON.stringify(body);
@@ -10,11 +60,14 @@ async function request(method, url, body) {
         let detail = res.statusText;
         try {
             const data = await res.json();
-            detail = JSON.stringify(data.detail ?? data);
+            detail = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail ?? data);
         }
         catch (e) {
         }
-        throw new Error(`${method} ${url} failed: ${detail}`);
+        if (res.status === 401 && token) {
+            onUnauthorized();
+        }
+        throw new ApiError(method, url, res.status, detail);
     }
 
     if (res.status === 204) {
@@ -24,6 +77,24 @@ async function request(method, url, body) {
 }
 
 export const api = {
+    register(data) {
+        return request('POST', '/api/auth/register', data);
+    },
+    login(data) {
+        return request('POST', '/api/auth/login', data);
+    },
+    me() {
+        return request('GET', '/api/auth/me');
+    },
+    logout() {
+        return request('POST', '/api/auth/logout');
+    },
+    listWorkers() {
+        return request('GET', '/api/workers');
+    },
+    createWorker(data) {
+        return request('POST', '/api/workers', data);
+    },
     listJobs() {
         return request('GET', '/api/jobs');
     },
@@ -54,8 +125,8 @@ export const api = {
     listPayments() {
         return request('GET', '/api/payments');
     },
-    markAllPaid() {
-        return request('POST', '/api/payments');
+    markWorkerPaid(workerId) {
+        return request('POST', '/api/payments', { worker_id: workerId });
     },
     undoPayment(id) {
         return request('DELETE', `/api/payments/${id}`);
