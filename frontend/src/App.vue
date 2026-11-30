@@ -1,72 +1,91 @@
 <template>
-    <h1>Add New Completed Job Entry</h1>
+    <main class="container py-4" style="max-width: 560px;">
+        <h1 class="h3 mb-4">Add New Completed Job Entry</h1>
 
-    <label for="taskName">Task Name</label>
-    <textarea id="taskName" v-model="taskName" placeholder="Task name"></textarea>
+        <div class="mb-3">
+            <label for="taskName" class="form-label fw-semibold">Task Name</label>
+            <textarea id="taskName" class="form-control" rows="2" v-model="taskName" placeholder="Task name"></textarea>
+        </div>
 
-    <label for="completionDate">Task Completion Date</label>
-    <input type="date" id="completionDate" v-model="completionDate">
+        <div class="mb-3">
+            <label for="completionDate" class="form-label fw-semibold">Task Completion Date</label>
+            <input type="date" id="completionDate" class="form-control" v-model="completionDate">
+        </div>
 
-    <label for="price">Price</label>
-    <div class="row">
-        <input
-            type="number"
-            id="price"
-            min="0"
-            step="0.01"
-            placeholder="0.00"
-            v-model="priceInput"
-            @keydown.enter="submitPrice"
-        >
-        <select id="currency" v-model="currency">
-            <option v-for="c in CURRENCIES" :key="c.code" :value="c.code">{{ c.label }}</option>
-        </select>
-        <button type="button" id="submitPrice" @click="submitPrice">Set Price</button>
-    </div>
-    <div id="quickPrices" v-if="quickPrices.length">
-        <button
-            v-for="p in quickPrices"
-            :key="p.id"
-            type="button"
-            @click="selectPrice(p)"
-        >
-            {{ formatPrice(p.amount, p.currency) }}
-            <span class="remove" title="Remove" @click.stop="removeQuickPrice(p)">×</span>
+        <div class="mb-3">
+            <label for="price" class="form-label fw-semibold">Price</label>
+            <div class="input-group">
+                <input
+                    type="number"
+                    id="price"
+                    class="form-control"
+                    min="0"
+                    step="0.01"
+                    placeholder="0.00"
+                    v-model="priceInput"
+                    @keydown.enter="submitPrice"
+                >
+                <select id="currency" class="form-select flex-grow-0 w-auto" v-model="currency">
+                    <option v-for="c in CURRENCIES" :key="c.code" :value="c.code">{{ c.label }}</option>
+                </select>
+                <button type="button" id="submitPrice" class="btn btn-outline-primary" @click="submitPrice">Set Price</button>
+            </div>
+            <div id="quickPrices" class="d-flex flex-wrap gap-2 mt-2" v-if="quickPrices.length">
+                <button
+                    v-for="p in quickPrices"
+                    :key="p.id"
+                    type="button"
+                    class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-2"
+                    @click="selectPrice(p)"
+                >
+                    {{ formatPrice(p.amount, p.currency) }}
+                    <span class="remove" title="Remove" @click.stop="removeQuickPrice(p)">×</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="mb-3">
+            <label for="quantity" class="form-label fw-semibold">Quantity</label>
+            <input type="number" id="quantity" class="form-control" min="1" step="1" v-model="quantity">
+        </div>
+
+        <section id="summary" class="card mt-4">
+            <div class="card-body">
+                <h2 class="card-title h5">Summary</h2>
+                <dl class="row mb-0">
+                    <dt class="col-5">Task Name</dt><dd class="col-7">{{ taskName.trim() || '—' }}</dd>
+                    <dt class="col-5">Completion Date</dt><dd class="col-7">{{ completionDate || '—' }}</dd>
+                    <dt class="col-5">Price</dt><dd class="col-7">{{ setPrice ? formatPrice(setPrice.amount, setPrice.currency) : '—' }}</dd>
+                    <dt class="col-5">Quantity</dt><dd class="col-7">{{ quantity || '—' }}</dd>
+                    <dt class="col-5">Total</dt><dd class="col-7 mb-0 fw-bold">{{ total }}</dd>
+                </dl>
+            </div>
+        </section>
+
+        <button type="button" id="saveJob" class="btn btn-primary w-100 mt-3" :disabled="!canSave || saving" @click="saveJob">
+            <span class="spinner-border spinner-border-sm me-2" v-if="saving"></span>
+            {{ saving ? 'Saving…' : 'Save Entry' }}
         </button>
-    </div>
+        <div class="alert alert-danger mt-3" v-if="error">{{ error }}</div>
 
-    <label for="quantity">Quantity</label>
-    <input type="number" id="quantity" min="1" step="1" v-model="quantity">
-
-    <section id="summary">
-        <h2>Summary</h2>
-        <dl>
-            <dt>Task Name</dt><dd>{{ taskName.trim() || '—' }}</dd>
-            <dt>Completion Date</dt><dd>{{ completionDate || '—' }}</dd>
-            <dt>Price</dt><dd>{{ setPrice ? formatPrice(setPrice.amount, setPrice.currency) : '—' }}</dd>
-            <dt>Quantity</dt><dd>{{ quantity || '—' }}</dd>
-            <dt>Total</dt><dd>{{ total }}</dd>
-        </dl>
-    </section>
-
-    <button type="button" id="saveJob" :disabled="!canSave || saving" @click="saveJob">
-        {{ saving ? 'Saving…' : 'Save Entry' }}
-    </button>
-    <p class="error" v-if="error">{{ error }}</p>
-
-    <section id="jobs" v-if="jobs.length">
-        <h2>Saved Entries</h2>
-        <ul>
-            <li v-for="job in jobs" :key="job.id">
-                <span>
-                    <strong>{{ job.task_name }}</strong> — {{ job.completion_date }}<br>
-                    {{ job.quantity }} × {{ formatPrice(job.unit_price, job.currency) }}
-                    = {{ formatPrice(job.total, job.currency) }}
-                </span>
-                <button type="button" title="Delete" @click="removeJob(job)">×</button>
-            </li>
-        </ul>
-    </section>
+        <section id="jobs" class="mt-4" v-if="jobs.length">
+            <h2 class="h5">Saved Entries</h2>
+            <ul class="list-group">
+                <li class="list-group-item d-flex justify-content-between align-items-center gap-2" v-for="job in jobs" :key="job.id">
+                    <div>
+                        <div class="fw-semibold">{{ job.task_name }}</div>
+                        <small class="text-body-secondary">
+                            {{ job.completion_date }} · {{ job.quantity }} × {{ formatPrice(job.unit_price, job.currency) }}
+                        </small>
+                    </div>
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="badge text-bg-primary">{{ formatPrice(job.total, job.currency) }}</span>
+                        <button type="button" class="btn-close" title="Delete" aria-label="Delete" @click="removeJob(job)"></button>
+                    </div>
+                </li>
+            </ul>
+        </section>
+    </main>
 </template>
 
 <script setup>
