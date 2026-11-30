@@ -56,3 +56,38 @@ main.container{
     background: var(--bs-primary-bg-subtle);
     box-shadow: inset 3px 0 0 var(--bs-primary);
 }
+
+/* Custom details */
+.detail-label{
+    flex: 0 0 35%;
+}
+#savedDetails .remove{
+    font-size: 0.75em;
+    line-height: 0.9;
+    padding: 0.15em 0.3em;
+    padding-bottom: 0.23em;
+    border-radius: 50%;
+    background: var(--bs-secondary-bg);
+    color: var(--bs-body-color);
+    cursor: pointer;
+}
+#savedDetails .remove:hover{
+    background: var(--bs-danger);
+    color: #fff;
+}
+
+/* Completed jobs open their details on click */
+.job-row{
+    cursor: pointer;
+}
+.job-row:hover{
+    background: var(--bs-tertiary-bg);
+}
+.job-row:focus-visible{
+    outline: 2px solid var(--bs-primary);
+    outline-offset: -2px;
+}
+.detail-value{
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

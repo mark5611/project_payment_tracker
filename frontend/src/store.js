@@ -12,6 +12,7 @@ export const CURRENCIES = [
 export const jobs = ref([]);
 export const quickPrices = ref([]);
 export const payments = ref([]);
+export const savedDetails = ref([]);
 
 export const error = ref('');
 export const successMessage = ref('');
@@ -69,14 +70,16 @@ export async function run(action, failMessage) {
 
 export function loadAll() {
     return run(async () => {
-        const [prices, savedJobs, savedPayments] = await Promise.all([
+        const [prices, savedJobs, savedPayments, details] = await Promise.all([
             api.listQuickPrices(),
             api.listJobs(),
             api.listPayments(),
+            api.listSavedDetails(),
         ]);
         quickPrices.value = prices;
         jobs.value = savedJobs;
         payments.value = savedPayments;
+        savedDetails.value = details;
     }, 'Sorry, the saved data could not be loaded. Please try again.');
 }
 

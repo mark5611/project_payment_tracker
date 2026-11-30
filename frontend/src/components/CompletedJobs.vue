@@ -32,15 +32,17 @@
                 <p class="card-body text-body-secondary mb-0" v-if="!shownUnpaid.length">No unpaid jobs.</p>
                 <ul class="list-group list-group-flush" v-else>
                     <li
-                        class="list-group-item d-flex justify-content-between align-items-center gap-2"
+                        class="list-group-item job-row d-flex justify-content-between align-items-center gap-2"
                         :class="{ match: filterActive }"
                         v-for="job in shownUnpaid"
                         :key="job.id"
+                        v-bind="rowProps(job)"
                     >
                         <JobLine :job="job" />
                         <div class="d-flex align-items-center gap-3">
                             <span class="fw-semibold text-nowrap">{{ formatPrice(job.total, job.currency) }}</span>
                             <ConfirmButton
+                                @click.stop
                                 v-if="!isAdmin"
                                 button-class="btn-close"
                                 title="Delete"
@@ -76,10 +78,11 @@
                     <div class="border-top" v-if="isOpen(batch.payment.id)">
                         <ul class="list-group list-group-flush">
                             <li
-                                class="list-group-item d-flex justify-content-between align-items-center gap-2 ps-5"
+                                class="list-group-item job-row d-flex justify-content-between align-items-center gap-2 ps-5"
                                 :class="{ match: filterActive && matchedIds.has(job.id) }"
                                 v-for="job in batch.jobs"
                                 :key="job.id"
+                                v-bind="rowProps(job)"
                             >
                                 <JobLine :job="job" />
                                 <span class="text-nowrap">{{ formatPrice(job.total, job.currency) }}</span>
@@ -102,7 +105,12 @@
                 <span class="fw-bold">{{ formatTotals(matchedJobs) }}</span>
             </div>
             <ul class="list-group">
-                <li class="list-group-item d-flex justify-content-between align-items-center gap-2" v-for="job in matchedJobs" :key="job.id">
+                <li
+                    class="list-group-item job-row d-flex justify-content-between align-items-center gap-2"
+                    v-for="job in matchedJobs"
+                    :key="job.id"
+                    v-bind="rowProps(job)"
+                >
                     <div class="d-flex align-items-center gap-3">
                         <span class="badge text-bg-success" v-if="paymentOf(job)">
                             Paid {{ formatDateTime(paymentOf(job).paid_at) }}
@@ -113,6 +121,7 @@
                     <div class="d-flex align-items-center gap-3">
                         <span class="fw-semibold text-nowrap">{{ formatPrice(job.total, job.currency) }}</span>
                         <ConfirmButton
+                            @click.stop
                             v-if="!isAdmin && !paymentOf(job)"
                             button-class="btn-close"
                             title="Delete"
@@ -124,6 +133,8 @@
             </ul>
         </template>
         <p class="text-body-secondary" v-else-if="!filterActive">No completed jobs yet.</p>
+
+        <JobDetailsModal v-if="openJob" :job="openJob" :payment="paymentOf(openJob)" @close="openJobId = null" />
     </div>
 </template>
 
@@ -132,6 +143,7 @@ import { computed, h, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { emptyFilter, isFilterActive, jobMatches } from '../filter.js';
 import ConfirmButton from './ConfirmButton.vue';
+import JobDetailsModal from './JobDetailsModal.vue';
 import JobFilter from './JobFilter.vue';
 import {
     formatDateTime,
@@ -152,12 +164,37 @@ const JobLine = props => {
     return h('div', [
         h('div', { class: 'fw-semibold' }, props.job.task_name),
         h('small', { class: 'text-body-secondary' },
-            `${props.job.completion_date} · ${props.job.quantity} × ${formatPrice(props.job.unit_price, props.job.currency)}`),
+            `${props.job.completion_date} · ${props.job.quantity} × ${formatPrice(props.job.unit_price, props.job.currency)}`
+            + (props.job.details?.length ? ` · ${props.job.details.length} detail${props.job.details.length === 1 ? '' : 's'}` : '')),
     ]);
 };
 JobLine.props = ['job'];
 
 const busy = ref(false);
+
+// Job shown in the details pop-up
+const openJobId = ref(null);
+const openJob = computed(() => {
+    return jobs.value.find(job => job.id === openJobId.value) ?? null;
+});
+
+// Click or Enter/Space on a row opens its details
+function rowProps(job) {
+    return {
+        role: 'button',
+        tabindex: 0,
+        'aria-label': `Show details of ${job.task_name}`,
+        onClick: () => {
+            openJobId.value = job.id;
+        },
+        onKeydown: e => {
+            if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                openJobId.value = job.id;
+            }
+        },
+    };
+}
 const filter = ref(emptyFilter());
 
 // Batches the user opened (no filter) / closed (while filtering, matching batches start open)
