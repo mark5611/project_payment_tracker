@@ -7,8 +7,9 @@
 /* Small × inside the quick price buttons */
 #quickPrices .remove{
     font-size: 0.75em;
-    line-height: 1;
-    padding: 0.15em 0.4em;
+    line-height: 0.9;
+    padding: 0.15em 0.3em;
+    padding-bottom: 0.2em;
     border-radius: 50%;
     background: var(--bs-secondary-bg);
     color: var(--bs-body-color);
@@ -17,4 +18,13 @@
 #quickPrices .remove:hover{
     background: var(--bs-danger);
     color: #fff;
+}
+
+/* Bulleted field errors, like the design guide */
+.invalid-feedback{
+    padding-left: 1.25rem;
+}
+
+main.container{
+    max-width: 960px;
 }
