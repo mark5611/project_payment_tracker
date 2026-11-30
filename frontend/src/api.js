@@ -42,6 +42,15 @@ export const api = {
     deleteQuickPrice(id) {
         return request('DELETE', `/api/quick-prices/${id}`);
     },
+    listSavedDetails() {
+        return request('GET', '/api/saved-details');
+    },
+    addSavedDetail(detail) {
+        return request('POST', '/api/saved-details', detail);
+    },
+    deleteSavedDetail(id) {
+        return request('DELETE', `/api/saved-details/${id}`);
+    },
     listPayments() {
         return request('GET', '/api/payments');
     },

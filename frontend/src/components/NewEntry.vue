@@ -81,6 +81,60 @@
             </div>
         </div>
 
+        <div class="mb-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <span class="form-label mb-0">Custom Details</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" @click="addDetail()">+ Add detail</button>
+            </div>
+
+            <div class="mb-2" v-for="(detail, i) in details" :key="detail.key">
+                <div class="input-group" :class="{ 'has-validation': showDetailError(detail) }">
+                    <input
+                        type="text"
+                        class="form-control detail-label"
+                        :class="{ 'is-invalid': showDetailError(detail) }"
+                        placeholder="Label, e.g. Location"
+                        maxlength="100"
+                        :aria-label="`Detail ${i + 1} label`"
+                        v-model="detail.label"
+                    >
+                    <input
+                        type="text"
+                        class="form-control"
+                        placeholder="Value"
+                        maxlength="1000"
+                        :aria-label="`Detail ${i + 1} value`"
+                        v-model="detail.value"
+                    >
+                    <button type="button" class="btn btn-outline-secondary" title="Remove detail" aria-label="Remove detail" @click="removeDetail(detail)">×</button>
+                    <ul class="invalid-feedback mb-0" v-if="showDetailError(detail)">
+                        <li>Add a label for this detail</li>
+                    </ul>
+                </div>
+            </div>
+
+            <div v-if="savedDetails.length">
+                <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none d-inline-flex align-items-center gap-2" @click="showSaved = !showSaved">
+                    <span class="chevron" :class="{ open: showSaved }"></span>
+                    {{ showSaved ? 'Hide' : 'Show' }} saved details ({{ savedDetails.length }})
+                </button>
+                <div id="savedDetails" class="d-flex flex-wrap gap-2 mt-2" v-if="showSaved">
+                    <button
+                        v-for="card in savedDetails"
+                        :key="card.id"
+                        type="button"
+                        class="btn btn-sm d-inline-flex align-items-center gap-2 text-start"
+                        :class="isSelected(card) ? 'btn-info' : 'btn-outline-info'"
+                        :aria-pressed="isSelected(card)"
+                        @click="toggleSavedDetail(card)"
+                    >
+                        <span><strong>{{ card.label }}:</strong> {{ card.value || '—' }}</span>
+                        <span class="remove" title="Delete saved detail" @click.stop="deleteSavedDetail(card)">×</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
         <section id="summary" class="card my-4">
             <div class="card-header">Summary</div>
             <div class="card-body">
@@ -94,7 +148,11 @@
                     <dt class="col-sm-4 fw-normal text-body-secondary">Quantity</dt>
                     <dd class="col-sm-8">{{ quantity || '—' }}</dd>
                     <dt class="col-sm-4 fw-normal text-body-secondary">Total</dt>
-                    <dd class="col-sm-8 mb-0 fw-bold">{{ total }}</dd>
+                    <dd class="col-sm-8 fw-bold" :class="{ 'mb-0': !filledDetails.length }">{{ total }}</dd>
+                    <template v-for="(detail, i) in filledDetails" :key="i">
+                        <dt class="col-sm-4 fw-normal text-body-secondary">{{ detail.label }}</dt>
+                        <dd class="col-sm-8" :class="{ 'mb-0': i === filledDetails.length - 1 }">{{ detail.value || '—' }}</dd>
+                    </template>
                 </dl>
             </div>
         </section>
@@ -116,6 +174,7 @@ import {
     loadSetting,
     quickPrices,
     run,
+    savedDetails,
     saveSetting,
     successMessage,
 } from '../store.js';
@@ -129,6 +188,15 @@ const priceInput = ref('');
 const currency = ref(loadLastCurrency());
 const quantity = ref(1);
 const setPrice = ref(null); // { amount, currency }
+
+// Custom details on this entry: { key, label, value, sourceId } (sourceId = the saved card it came from)
+const details = ref([]);
+let nextDetailKey = 1;
+const showSaved = ref(loadSetting('showSavedDetails', true));
+
+watch(showSaved, value => {
+    saveSetting('showSavedDetails', value);
+});
 
 const saving = ref(false);
 const submitted = ref(false); // field errors are shown only after the first save attempt
@@ -167,6 +235,62 @@ const total = computed(() => {
     return '—';
 });
 
+// Rows with a label (empty rows are ignored when saving)
+const filledDetails = computed(() => {
+    return details.value
+        .map(d => ({ label: d.label.trim(), value: d.value.trim() }))
+        .filter(d => d.label !== '');
+});
+
+function showDetailError(detail) {
+    return submitted.value && detail.label.trim() === '' && detail.value.trim() !== '';
+}
+
+function addDetail(label = '', value = '', sourceId = null) {
+    details.value.push({ key: nextDetailKey++, label, value, sourceId });
+}
+
+function removeDetail(detail) {
+    details.value = details.value.filter(d => d.key !== detail.key);
+}
+
+function isSelected(card) {
+    return details.value.some(d => d.sourceId === card.id);
+}
+
+// Clicking a saved card adds it to the entry; clicking it again takes it off. Several can be selected.
+function toggleSavedDetail(card) {
+    const existing = details.value.find(d => d.sourceId === card.id);
+    if (existing) {
+        removeDetail(existing);
+    }
+    else {
+        addDetail(card.label, card.value, card.id);
+    }
+}
+
+function deleteSavedDetail(card) {
+    run(async () => {
+        await api.deleteSavedDetail(card.id);
+        savedDetails.value = savedDetails.value.filter(c => c.id !== card.id);
+        for (const d of details.value) {
+            if (d.sourceId === card.id) {
+                d.sourceId = null; // keep it on the entry, it just isn't linked to a card any more
+            }
+        }
+    }, 'Sorry, the saved detail could not be deleted. Please try again.');
+}
+
+// Every detail used on a saved entry becomes a reusable card (the server skips duplicates)
+async function saveDetailCards(used) {
+    for (const detail of used) {
+        const card = await api.addSavedDetail(detail);
+        if (!savedDetails.value.some(c => c.id === card.id)) {
+            savedDetails.value.push(card);
+        }
+    }
+}
+
 const fieldErrors = computed(() => {
     const errors = {};
     if (taskName.value.trim() === '') {
@@ -180,6 +304,9 @@ const fieldErrors = computed(() => {
     }
     if (!(qty.value > 0)) {
         errors.quantity = 'Quantity must be at least 1';
+    }
+    if (details.value.some(d => d.label.trim() === '' && d.value.trim() !== '')) {
+        errors.details = 'Add a label for this detail';
     }
     return errors;
 });
@@ -231,15 +358,24 @@ function saveJob() {
             unit_price: setPrice.value.amount,
             currency: setPrice.value.currency,
             quantity: qty.value,
+            details: filledDetails.value,
         });
         jobs.value.unshift(job);
         successMessage.value = `"${job.task_name}" was saved.`;
+        try {
+            await saveDetailCards(job.details);
+        }
+        catch (e) {
+            // The entry itself is saved; only the reusable cards failed
+            console.error(e);
+        }
 
         // Clear the form for the next entry (currency is kept)
         taskName.value = '';
         priceInput.value = '';
         setPrice.value = null;
         quantity.value = 1;
+        details.value = [];
         submitted.value = false;
     }, 'Sorry, there was an error saving the entry. Please try again.').finally(() => {
         saving.value = false;

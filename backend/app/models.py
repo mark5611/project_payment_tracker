@@ -27,13 +27,19 @@ class Job(JobBase, table=True):
     payment_id: int | None = Field(default=None, foreign_key="payment.id", index=True)
 
 
+class DetailIn(SQLModel):
+    label: str = Field(min_length=1, max_length=100)
+    value: str = Field(default="", max_length=1000)
+
+
 class JobCreate(JobBase):
-    pass
+    details: list[DetailIn] = []
 
 
 class JobRead(JobBase):
     id: int
     payment_id: int | None
+    details: list[DetailIn]
     total: Decimal  # calculated, not stored
 
 
@@ -67,3 +73,23 @@ class Payment(SQLModel, table=True):
 class PaymentRead(SQLModel):
     id: int
     paid_at: datetime
+
+
+# ---------- Custom details ----------
+
+class JobDetail(SQLModel, table=True):
+    """A label + value pair attached to one job, e.g. 'Location: Main St 12'."""
+    id: int | None = Field(default=None, primary_key=True)
+    job_id: int = Field(foreign_key="job.id", index=True)
+    position: int = 0  # keeps the order the worker entered them in
+    label: str
+    value: str = ""
+
+
+class SavedDetail(DetailIn, table=True):
+    """A reusable detail card, saved the first time a detail is used."""
+    id: int | None = Field(default=None, primary_key=True)
+
+
+class SavedDetailRead(DetailIn):
+    id: int
