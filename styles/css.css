@@ -1,0 +1,45 @@
+body{
+    font-family: sans-serif;
+    max-width: 480px; margin: 2rem auto;
+    padding: 0 1rem;
+}
+label{
+    display: block;
+    margin-top: 1rem;
+    font-weight: bold;
+}
+textarea, input{
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.4rem;
+    margin-top: 0.25rem;
+    resize: none;
+}
+.row {
+    display: flex;
+    gap: 0.5rem;
+}
+.row input{
+    flex: 1;
+}
+#quickPrices{
+    margin-top: 0.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+#quickPrices[hidden]{
+    display: none;
+}
+#summary{
+    margin-top: 1.5rem;
+    padding: 1rem;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+}
+#summary dt{
+    font-weight: bold;
+}
+#summary dd{
+    margin: 0 0 0.5rem 0;
+}
