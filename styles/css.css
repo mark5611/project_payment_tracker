@@ -43,3 +43,18 @@ textarea, input{
 #summary dd{
     margin: 0 0 0.5rem 0;
 }
+#quickPrices button{
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+#quickPrices .remove{
+    font-size: 0.75em;
+    padding: 0 0.3em;
+    border-radius: 50%;
+    background: #ddd;
+    cursor: pointer; }
+#quickPrices .remove:hover{
+    background: #c33;
+    color: #fff;
+}
