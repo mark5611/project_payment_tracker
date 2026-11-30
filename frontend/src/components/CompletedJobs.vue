@@ -2,16 +2,16 @@
     <div>
         <JobFilter v-model="filter" :workers="isAdmin ? workers : []" />
 
-        <p class="text-body-secondary" v-if="filterActive && !matchedJobs.length">No jobs match the filter.</p>
+        <p class="text-body-secondary" v-if="filterActive && !matchedJobs.length">{{ $t('completed.noMatch') }}</p>
 
         <!-- ===== Job groups (admin: one section per worker) ===== -->
         <template v-if="filter.mode === 'group'">
             <section class="worker-section mb-5" v-for="section in sections" :key="section.key">
                 <h2 class="h5 d-flex flex-wrap align-items-center gap-2 mb-3" v-if="isAdmin">
                     {{ section.worker.username }}
-                    <span class="badge rounded-pill text-bg-secondary fs-6 fw-normal" v-if="!section.worker.active">Removed</span>
+                    <span class="badge rounded-pill text-bg-secondary fs-6 fw-normal" v-if="!section.worker.active">{{ $t('completed.removed') }}</span>
                     <span class="badge rounded-pill text-bg-warning fs-6 fw-normal" v-if="section.allUnpaid.length">
-                        {{ section.allUnpaid.length }} unpaid
+                        {{ $t('completed.unpaidCount', { n: section.allUnpaid.length }) }}
                     </span>
                 </h2>
 
@@ -19,7 +19,7 @@
                 <section class="card mb-4" v-if="!filterActive || section.unpaid.length">
                     <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <div class="d-flex align-items-center gap-2">
-                            <span class="badge text-bg-warning">Unpaid</span>
+                            <span class="badge text-bg-warning">{{ $t('common.unpaid') }}</span>
                             <span class="text-body-secondary">{{ jobCount(section.unpaid.length) }}</span>
                         </div>
                         <div class="d-flex align-items-center gap-3">
@@ -27,18 +27,18 @@
                             <ConfirmButton
                                 v-if="isAdmin"
                                 button-class="btn btn-success btn-sm"
-                                :title="filterActive ? 'Clear the filter to mark jobs as paid' : undefined"
+                                :title="filterActive ? $t('completed.clearFilterToPay') : undefined"
                                 :disabled="!section.allUnpaid.length || filterActive || busy"
                                 @confirm="markWorkerPaid(section)"
                             >
-                                Mark as paid
+                                {{ $t('completed.markPaid') }}
                             </ConfirmButton>
                         </div>
                     </div>
                     <div class="card-body py-2 small text-body-secondary border-bottom" v-if="isAdmin && filterActive">
-                        Clear the filter to mark jobs as paid. Marking always covers all of this worker's unpaid jobs.
+                        {{ $t('completed.clearFilterHint') }}
                     </div>
-                    <p class="card-body text-body-secondary mb-0" v-if="!section.unpaid.length">No unpaid jobs.</p>
+                    <p class="card-body text-body-secondary mb-0" v-if="!section.unpaid.length">{{ $t('completed.noUnpaid') }}</p>
                     <ul class="list-group list-group-flush" v-else>
                         <li
                             class="list-group-item job-row d-flex justify-content-between align-items-center gap-2"
@@ -54,7 +54,7 @@
                                     @click.stop
                                     v-if="!isAdmin"
                                     button-class="btn-close"
-                                    title="Delete"
+                                    :title="$t('common.delete')"
                                     :disabled="busy"
                                     @confirm="removeJob(job)"
                                 />
@@ -64,7 +64,7 @@
                 </section>
 
                 <!-- Paid batches, newest first, each collapsed into one row -->
-                <h3 class="h6 text-body-secondary mb-2" v-if="section.batches.length">Paid</h3>
+                <h3 class="h6 text-body-secondary mb-2" v-if="section.batches.length">{{ $t('common.paid') }}</h3>
                 <div class="list-group">
                     <div class="list-group-item p-0" v-for="batch in section.batches" :key="batch.payment.id">
                         <button
@@ -75,11 +75,11 @@
                         >
                             <span class="d-flex align-items-center gap-2">
                                 <span class="chevron" :class="{ open: isOpen(batch.payment.id) }"></span>
-                                <span class="badge text-bg-success">Paid</span>
+                                <span class="badge text-bg-success">{{ $t('common.paid') }}</span>
                                 <span>{{ formatDateTime(batch.payment.paid_at) }}</span>
                                 <span class="text-body-secondary">· {{ jobCount(batch.jobs.length) }}</span>
                                 <span class="badge rounded-pill text-bg-primary" v-if="filterActive">
-                                    {{ batch.matchCount }} matching
+                                    {{ $t('completed.matching', { n: batch.matchCount }) }}
                                 </span>
                             </span>
                             <span class="fw-bold">{{ formatTotals(batch.jobs) }}</span>
@@ -99,7 +99,7 @@
                             </ul>
                             <div class="px-3 py-2 border-top text-end" v-if="isAdmin">
                                 <ConfirmButton button-class="btn btn-outline-danger btn-sm" :disabled="busy" @confirm="undoPayment(batch)">
-                                    Undo payment
+                                    {{ $t('completed.undoPayment') }}
                                 </ConfirmButton>
                             </div>
                         </div>
@@ -107,7 +107,7 @@
                 </div>
             </section>
             <p class="text-body-secondary" v-if="isAdmin && !workers.length">
-                No workers yet. Add them on the Workers tab.
+                {{ $t('completed.noWorkers') }}
             </p>
         </template>
 
@@ -126,9 +126,9 @@
                 >
                     <div class="d-flex align-items-center gap-3">
                         <span class="badge text-bg-success" v-if="paymentOf(job)">
-                            Paid {{ formatDateTime(paymentOf(job).paid_at) }}
+                            {{ $t('common.paidOn', { date: formatDateTime(paymentOf(job).paid_at) }) }}
                         </span>
-                        <span class="badge text-bg-warning" v-else>Unpaid</span>
+                        <span class="badge text-bg-warning" v-else>{{ $t('common.unpaid') }}</span>
                         <JobLine :job="job" :show-worker="isAdmin" />
                     </div>
                     <div class="d-flex align-items-center gap-3">
@@ -137,7 +137,7 @@
                             @click.stop
                             v-if="!isAdmin && !paymentOf(job)"
                             button-class="btn-close"
-                            title="Delete"
+                            :title="$t('common.delete')"
                             :disabled="busy"
                             @confirm="removeJob(job)"
                         />
@@ -145,7 +145,7 @@
                 </li>
             </ul>
         </template>
-        <p class="text-body-secondary" v-else-if="!filterActive">No completed jobs yet.</p>
+        <p class="text-body-secondary" v-else-if="!filterActive">{{ $t('completed.noJobs') }}</p>
 
         <JobDetailsModal v-if="openJob" :job="openJob" :payment="paymentOf(openJob)" :show-worker="isAdmin" @close="openJobId = null" />
     </div>
@@ -154,6 +154,7 @@
 <script setup>
 import { computed, h, ref, watch } from 'vue';
 import { api } from '../api.js';
+import { t } from '../i18n.js';
 import { emptyFilter, isFilterActive, jobMatches } from '../filter.js';
 import ConfirmButton from './ConfirmButton.vue';
 import JobDetailsModal from './JobDetailsModal.vue';
@@ -179,7 +180,7 @@ const JobLine = props => {
         h('div', { class: 'fw-semibold' }, props.showWorker ? `${props.job.task_name} · ${props.job.worker_name}` : props.job.task_name),
         h('small', { class: 'text-body-secondary' },
             `${props.job.completion_date} · ${props.job.quantity} × ${formatPrice(props.job.unit_price, props.job.currency)}`
-            + (props.job.details?.length ? ` · ${props.job.details.length} detail${props.job.details.length === 1 ? '' : 's'}` : '')),
+            + (props.job.details?.length ? ` · ${t('completed.details', props.job.details.length)}` : '')),
     ]);
 };
 JobLine.props = ['job', 'showWorker'];
@@ -197,7 +198,7 @@ function rowProps(job) {
     return {
         role: 'button',
         tabindex: 0,
-        'aria-label': `Show details of ${job.task_name}`,
+        'aria-label': t('completed.showDetails', { name: job.task_name }),
         onClick: () => {
             openJobId.value = job.id;
         },
@@ -277,7 +278,7 @@ watch(filter, () => {
 }, { deep: true });
 
 function jobCount(n) {
-    return n === 1 ? '1 job' : `${n} jobs`;
+    return t('common.jobs', n);
 }
 
 function isOpen(id) {
@@ -322,8 +323,8 @@ function markWorkerPaid(section) {
                 }
             }
             payments.value.unshift(payment);
-            successMessage.value = `${jobCount(count)} of ${worker.username} marked as paid.`;
-        }, 'Sorry, the jobs could not be marked as paid. Please try again.');
+            successMessage.value = t('completed.paidMessage', { jobs: jobCount(count), name: worker.username });
+        }, t('completed.errPay'));
     });
 }
 
@@ -337,8 +338,8 @@ function undoPayment(batch) {
                 }
             }
             payments.value = payments.value.filter(p => p.id !== batch.payment.id);
-            successMessage.value = 'Payment undone. The jobs are unpaid again.';
-        }, 'Sorry, the payment could not be undone. Please try again.');
+            successMessage.value = t('completed.undoMessage');
+        }, t('completed.errUndo'));
     });
 }
 
@@ -347,7 +348,7 @@ function removeJob(job) {
         return run(async () => {
             await api.deleteJob(job.id);
             jobs.value = jobs.value.filter(j => j.id !== job.id);
-        }, 'Sorry, the entry could not be deleted. Please try again.');
+        }, t('completed.errDelete'));
     });
 }
 </script>

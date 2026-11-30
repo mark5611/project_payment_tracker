@@ -8,7 +8,7 @@
         @blur="reset"
         ref="confirmEl"
     >
-        Confirm action?
+        {{ $t('common.confirm') }}
     </button>
     <button
         type="button"

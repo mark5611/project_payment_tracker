@@ -5,31 +5,31 @@
                 <div class="modal-content">
                     <div class="modal-header">
                         <h2 class="modal-title h5" id="jobDetailsTitle">{{ job.task_name }}</h2>
-                        <button type="button" class="btn-close" aria-label="Close" @click="close" ref="closeEl"></button>
+                        <button type="button" class="btn-close" :aria-label="$t('common.close')" @click="close" ref="closeEl"></button>
                     </div>
                     <div class="modal-body">
                         <dl class="row mb-0">
-                            <dt class="col-5 fw-normal text-body-secondary">Status</dt>
+                            <dt class="col-5 fw-normal text-body-secondary">{{ $t('modal.status') }}</dt>
                             <dd class="col-7">
-                                <span class="badge text-bg-success" v-if="payment">Paid {{ formatDateTime(payment.paid_at) }}</span>
-                                <span class="badge text-bg-warning" v-else>Unpaid</span>
+                                <span class="badge text-bg-success" v-if="payment">{{ $t('common.paidOn', { date: formatDateTime(payment.paid_at) }) }}</span>
+                                <span class="badge text-bg-warning" v-else>{{ $t('common.unpaid') }}</span>
                             </dd>
                             <template v-if="showWorker">
-                                <dt class="col-5 fw-normal text-body-secondary">Worker</dt>
+                                <dt class="col-5 fw-normal text-body-secondary">{{ $t('modal.worker') }}</dt>
                                 <dd class="col-7">{{ job.worker_name }}</dd>
                             </template>
-                            <dt class="col-5 fw-normal text-body-secondary">Completion Date</dt>
+                            <dt class="col-5 fw-normal text-body-secondary">{{ $t('common.completionDate') }}</dt>
                             <dd class="col-7">{{ job.completion_date }}</dd>
-                            <dt class="col-5 fw-normal text-body-secondary">Price</dt>
+                            <dt class="col-5 fw-normal text-body-secondary">{{ $t('common.price') }}</dt>
                             <dd class="col-7">{{ formatPrice(job.unit_price, job.currency) }}</dd>
-                            <dt class="col-5 fw-normal text-body-secondary">Quantity</dt>
+                            <dt class="col-5 fw-normal text-body-secondary">{{ $t('common.quantity') }}</dt>
                             <dd class="col-7">{{ job.quantity }}</dd>
-                            <dt class="col-5 fw-normal text-body-secondary">Total</dt>
+                            <dt class="col-5 fw-normal text-body-secondary">{{ $t('common.total') }}</dt>
                             <dd class="col-7 fw-bold">{{ formatPrice(job.total, job.currency) }}</dd>
                         </dl>
 
-                        <h3 class="h6 mt-3">Custom Details</h3>
-                        <p class="text-body-secondary mb-0" v-if="!job.details.length">No custom details.</p>
+                        <h3 class="h6 mt-3">{{ $t('common.customDetails') }}</h3>
+                        <p class="text-body-secondary mb-0" v-if="!job.details.length">{{ $t('modal.noDetails') }}</p>
                         <div class="row g-2" v-else>
                             <div class="col-sm-6" v-for="(detail, i) in job.details" :key="i">
                                 <div class="card h-100">
@@ -42,7 +42,7 @@
                         </div>
                     </div>
                     <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary" @click="close">Close</button>
+                        <button type="button" class="btn btn-secondary" @click="close">{{ $t('common.close') }}</button>
                     </div>
                 </div>
             </div>

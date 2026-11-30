@@ -1,11 +1,11 @@
 <template>
     <div>
         <form class="card mb-4" novalidate @submit.prevent="addWorker">
-            <div class="card-header">Add Worker</div>
+            <div class="card-header">{{ $t('workers.add') }}</div>
             <div class="card-body">
                 <div class="row g-3">
                     <div class="col-md-6">
-                        <label for="workerUsername" class="form-label">Username <span class="text-danger">*</span></label>
+                        <label for="workerUsername" class="form-label">{{ $t('common.username') }} <span class="text-danger">*</span></label>
                         <input
                             type="text"
                             id="workerUsername"
@@ -19,7 +19,7 @@
                         </ul>
                     </div>
                     <div class="col-md-6">
-                        <label for="workerEmail" class="form-label">Email</label>
+                        <label for="workerEmail" class="form-label">{{ $t('common.email') }}</label>
                         <input
                             type="email"
                             id="workerEmail"
@@ -35,22 +35,24 @@
                 </div>
                 <button type="submit" class="btn btn-primary mt-3" :disabled="busy">
                     <span class="spinner-border spinner-border-sm me-2" v-if="busy"></span>
-                    Add Worker
+                    {{ $t('workers.add') }}
                 </button>
                 <p class="small text-body-secondary mt-3 mb-0">
-                    Workers log in with the company name <strong>{{ currentUser.company_name }}</strong> and their username.
+                    <i18n-t keypath="workers.loginHint" tag="span" scope="global">
+                        <template #company><strong>{{ currentUser.company_name }}</strong></template>
+                    </i18n-t>
                 </p>
             </div>
         </form>
 
-        <h2 class="h6 text-body-secondary mb-2">Workers</h2>
-        <p class="text-body-secondary" v-if="!activeWorkers.length">No workers yet.</p>
+        <h2 class="h6 text-body-secondary mb-2">{{ $t('workers.list') }}</h2>
+        <p class="text-body-secondary" v-if="!activeWorkers.length">{{ $t('workers.none') }}</p>
         <ul class="list-group mb-4" v-else>
             <li class="list-group-item" v-for="worker in activeWorkers" :key="worker.id">
                 <!-- Editing -->
                 <form class="row g-2 align-items-start" novalidate v-if="editingId === worker.id" @submit.prevent="saveEdit(worker)">
                     <div class="col-md-5">
-                        <label :for="`editName${worker.id}`" class="form-label small mb-1">Username <span class="text-danger">*</span></label>
+                        <label :for="`editName${worker.id}`" class="form-label small mb-1">{{ $t('common.username') }} <span class="text-danger">*</span></label>
                         <input
                             type="text"
                             :id="`editName${worker.id}`"
@@ -64,7 +66,7 @@
                         </ul>
                     </div>
                     <div class="col-md-5">
-                        <label :for="`editEmail${worker.id}`" class="form-label small mb-1">Email</label>
+                        <label :for="`editEmail${worker.id}`" class="form-label small mb-1">{{ $t('common.email') }}</label>
                         <input
                             type="email"
                             :id="`editEmail${worker.id}`"
@@ -78,8 +80,8 @@
                         </ul>
                     </div>
                     <div class="col-md-2 d-flex gap-2 edit-actions">
-                        <button type="submit" class="btn btn-primary btn-sm" :disabled="busy">Save</button>
-                        <button type="button" class="btn btn-outline-secondary btn-sm" :disabled="busy" @click="cancelEdit">Cancel</button>
+                        <button type="submit" class="btn btn-primary btn-sm" :disabled="busy">{{ $t('common.save') }}</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" :disabled="busy" @click="cancelEdit">{{ $t('common.cancel') }}</button>
                     </div>
                 </form>
 
@@ -87,21 +89,21 @@
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2" v-else>
                     <div>
                         <div class="fw-semibold">{{ worker.username }}</div>
-                        <small class="text-body-secondary">{{ worker.email || 'No email' }}</small>
+                        <small class="text-body-secondary">{{ worker.email || $t('common.noEmail') }}</small>
                     </div>
                     <div class="d-flex flex-wrap align-items-center gap-2">
                         <span class="badge text-bg-warning" v-if="unpaidOf(worker.id).length">
-                            {{ unpaidOf(worker.id).length }} unpaid · {{ formatTotals(unpaidOf(worker.id)) }}
+                            {{ $t('workers.unpaid', { n: unpaidOf(worker.id).length, total: formatTotals(unpaidOf(worker.id)) }) }}
                         </span>
-                        <span class="badge text-bg-secondary" v-else>Nothing unpaid</span>
-                        <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="startEdit(worker)">Edit</button>
+                        <span class="badge text-bg-secondary" v-else>{{ $t('workers.nothingUnpaid') }}</span>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="startEdit(worker)">{{ $t('workers.edit') }}</button>
                         <ConfirmButton
                             button-class="btn btn-sm btn-outline-danger"
-                            title="Logs the worker out and stops them logging in. Their jobs are kept."
+                            :title="$t('workers.removeHint')"
                             :disabled="busy"
                             @confirm="removeWorker(worker)"
                         >
-                            Remove
+                            {{ $t('workers.remove') }}
                         </ConfirmButton>
                     </div>
                 </div>
@@ -109,19 +111,19 @@
         </ul>
 
         <template v-if="removedWorkers.length">
-            <h2 class="h6 text-body-secondary mb-1">Removed Workers</h2>
-            <p class="small text-body-secondary mb-2">They can't log in. Their jobs and payments are kept, and unpaid jobs can still be paid.</p>
+            <h2 class="h6 text-body-secondary mb-1">{{ $t('workers.removedTitle') }}</h2>
+            <p class="small text-body-secondary mb-2">{{ $t('workers.removedHint') }}</p>
             <ul class="list-group">
                 <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2" v-for="worker in removedWorkers" :key="worker.id">
                     <div>
                         <div class="fw-semibold text-body-secondary">{{ worker.username }}</div>
-                        <small class="text-body-secondary">{{ worker.email || 'No email' }}</small>
+                        <small class="text-body-secondary">{{ worker.email || $t('common.noEmail') }}</small>
                     </div>
                     <div class="d-flex flex-wrap align-items-center gap-2">
                         <span class="badge text-bg-warning" v-if="unpaidOf(worker.id).length">
-                            {{ unpaidOf(worker.id).length }} unpaid · {{ formatTotals(unpaidOf(worker.id)) }}
+                            {{ $t('workers.unpaid', { n: unpaidOf(worker.id).length, total: formatTotals(unpaidOf(worker.id)) }) }}
                         </span>
-                        <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="restoreWorker(worker)">Restore</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="restoreWorker(worker)">{{ $t('workers.restore') }}</button>
                     </div>
                 </li>
             </ul>
@@ -132,6 +134,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { api } from '../api.js';
+import { t } from '../i18n.js';
 import { currentUser, formatTotals, jobs, run, successMessage, workers } from '../store.js';
 import ConfirmButton from './ConfirmButton.vue';
 
@@ -147,13 +150,13 @@ const fieldErrors = computed(() => {
     const errors = {};
     const name = username.value.trim();
     if (name === '') {
-        errors.username = 'This field is required';
+        errors.username = t('common.required');
     }
     else if (takenName.value && name.toLowerCase() === takenName.value.toLowerCase()) {
-        errors.username = 'This username is already used in your company';
+        errors.username = t('common.usernameTaken');
     }
     if (email.value.trim() !== '' && !EMAIL_PATTERN.test(email.value.trim())) {
-        errors.email = 'Enter a valid email address, or leave it empty';
+        errors.email = t('common.invalidEmail');
     }
     return errors;
 });
@@ -182,7 +185,7 @@ async function addWorker() {
         try {
             const worker = await api.createWorker({ username: name, email: email.value.trim() || null });
             workers.value = [...workers.value, worker].sort((a, b) => a.username.localeCompare(b.username));
-            successMessage.value = `Worker "${worker.username}" was added.`;
+            successMessage.value = t('workers.added', { name: worker.username });
             username.value = '';
             email.value = '';
             submitted.value = false;
@@ -194,7 +197,7 @@ async function addWorker() {
             }
             throw e;
         }
-    }, 'Sorry, the worker could not be added. Please try again.');
+    }, t('workers.errAdd'));
     busy.value = false;
 }
 
@@ -234,13 +237,13 @@ const editErrors = computed(() => {
     const errors = {};
     const name = editName.value.trim();
     if (name === '') {
-        errors.username = 'This field is required';
+        errors.username = t('common.required');
     }
     else if (editTakenName.value && name.toLowerCase() === editTakenName.value.toLowerCase()) {
-        errors.username = 'This username is already used in your company';
+        errors.username = t('common.usernameTaken');
     }
     if (editEmail.value.trim() !== '' && !EMAIL_PATTERN.test(editEmail.value.trim())) {
-        errors.email = 'Enter a valid email address, or leave it empty';
+        errors.email = t('common.invalidEmail');
     }
     return errors;
 });
@@ -278,7 +281,7 @@ async function saveEdit(worker) {
             const updated = await api.updateWorker(worker.id, { username: name, email: editEmail.value.trim() || null });
             replaceWorker(updated);
             editingId.value = null;
-            successMessage.value = `Worker "${updated.username}" was updated.`;
+            successMessage.value = t('workers.updated', { name: updated.username });
         }
         catch (e) {
             if (e.status === 409) {
@@ -287,7 +290,7 @@ async function saveEdit(worker) {
             }
             throw e;
         }
-    }, 'Sorry, the worker could not be updated. Please try again.');
+    }, t('workers.errUpdate'));
     busy.value = false;
 }
 
@@ -298,8 +301,8 @@ async function removeWorker(worker) {
     successMessage.value = '';
     await run(async () => {
         replaceWorker(await api.removeWorker(worker.id));
-        successMessage.value = `"${worker.username}" was removed and can no longer log in.`;
-    }, 'Sorry, the worker could not be removed. Please try again.');
+        successMessage.value = t('workers.removedMessage', { name: worker.username });
+    }, t('workers.errRemove'));
     busy.value = false;
 }
 
@@ -308,8 +311,8 @@ async function restoreWorker(worker) {
     successMessage.value = '';
     await run(async () => {
         replaceWorker(await api.restoreWorker(worker.id));
-        successMessage.value = `"${worker.username}" was restored and can log in again.`;
-    }, 'Sorry, the worker could not be restored. Please try again.');
+        successMessage.value = t('workers.restoredMessage', { name: worker.username });
+    }, t('workers.errRestore'));
     busy.value = false;
 }
 </script>

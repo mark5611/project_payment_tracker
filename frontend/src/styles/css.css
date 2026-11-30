@@ -93,3 +93,19 @@ main.container{
         padding-top: 1.75rem;
     }
 }
+
+/* Language + theme controls, outside the main work area */
+.preferences-bar{
+    justify-content: flex-end;
+    padding: 0.75rem 1rem 0;
+}
+/* 1300px: from here the 960px work area leaves room for the controls beside it */
+@media (min-width: 1300px){
+    .preferences-bar{
+        position: absolute;
+        top: 1rem;
+        right: 1rem;
+        padding: 0;
+        z-index: 10;
+    }
+}
