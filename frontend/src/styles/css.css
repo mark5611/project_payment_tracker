@@ -4,21 +4,6 @@
     resize: none;
 }
 
-/* Small × inside the quick price buttons */
-#quickPrices .remove{
-    font-size: 0.75em;
-    line-height: 0.9;
-    padding: 0.15em 0.3em;
-    padding-bottom: 0.2em;
-    border-radius: 50%;
-    background: var(--bs-secondary-bg);
-    color: var(--bs-body-color);
-    cursor: pointer;
-}
-#quickPrices .remove:hover{
-    background: var(--bs-danger);
-    color: #fff;
-}
 
 /* Bulleted field errors, like the design guide */
 .invalid-feedback{
@@ -61,20 +46,6 @@ main.container{
 .detail-label{
     flex: 0 0 35%;
 }
-#savedDetails .remove{
-    font-size: 0.75em;
-    line-height: 0.9;
-    padding: 0.15em 0.3em;
-    padding-bottom: 0.23em;
-    border-radius: 50%;
-    background: var(--bs-secondary-bg);
-    color: var(--bs-body-color);
-    cursor: pointer;
-}
-#savedDetails .remove:hover{
-    background: var(--bs-danger);
-    color: #fff;
-}
 
 /* Completed jobs open their details on click */
 .job-row{
@@ -90,4 +61,28 @@ main.container{
 .detail-value{
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+}
+
+/* Small round remove button inside quick price and saved detail cards (see RemoveIcon.vue) */
+.remove{
+    display: inline-flex;
+    flex: 0 0 auto;
+    cursor: pointer;
+}
+.remove svg{
+    display: block;
+}
+.remove-bg{
+    fill: var(--bs-secondary-bg);
+}
+.remove-x{
+    stroke: var(--bs-body-color);
+    stroke-width: 1.75;
+    stroke-linecap: butt; /* flat, sharp line ends */
+}
+.remove:hover .remove-bg{
+    fill: var(--bs-danger);
+}
+.remove:hover .remove-x{
+    stroke: #fff;
 }

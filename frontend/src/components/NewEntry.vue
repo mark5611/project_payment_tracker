@@ -76,7 +76,7 @@
                     @click="selectPrice(p)"
                 >
                     {{ formatPrice(p.amount, p.currency) }}
-                    <span class="remove" title="Remove" @click.stop="removeQuickPrice(p)">×</span>
+                    <RemoveIcon label="Remove quick price" @click.stop="removeQuickPrice(p)" />
                 </button>
             </div>
         </div>
@@ -129,7 +129,7 @@
                         @click="toggleSavedDetail(card)"
                     >
                         <span><strong>{{ card.label }}:</strong> {{ card.value || '—' }}</span>
-                        <span class="remove" title="Delete saved detail" @click.stop="deleteSavedDetail(card)">×</span>
+                        <RemoveIcon label="Delete saved detail" @click.stop="deleteSavedDetail(card)" />
                     </button>
                 </div>
             </div>
@@ -167,6 +167,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { api } from '../api.js';
+import RemoveIcon from './RemoveIcon.vue';
 import {
     CURRENCIES,
     formatPrice,
