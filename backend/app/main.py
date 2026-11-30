@@ -1,33 +1,77 @@
-from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException
-from sqlmodel import Session, select
+from fastapi import Depends, FastAPI, Header, HTTPException
+from sqlmodel import Session, col, select
 
-from .db import get_session
+from .auth import (
+    AdminUser,
+    CurrentUser,
+    SessionDep,
+    WorkerUser,
+    clean_email,
+    clean_name,
+    find_company,
+    issue_token,
+    name_key,
+    now,
+    to_me,
+)
 from .models import (
+    AuthToken,
+    Company,
+    CompanyCreate,
     DetailIn,
     Job,
     JobCreate,
     JobDetail,
     JobRead,
+    LoginIn,
+    LoginResult,
+    Me,
     Payment,
+    PaymentCreate,
     PaymentRead,
     QuickPrice,
     QuickPriceCreate,
     QuickPriceRead,
+    Role,
     SavedDetail,
     SavedDetailRead,
+    User,
+    UserRead,
+    WorkerCreate,
+    WorkerUpdate,
 )
 
 app = FastAPI(title="PaymentTracker API")
 
-SessionDep = Annotated[Session, Depends(get_session)]
+
+# ---------- Helpers ----------
+
+def company_user_ids(session: Session, company_id: int) -> dict[int, str]:
+    """id -> username for everyone in the company."""
+    users = session.exec(select(User).where(User.company_id == company_id)).all()
+    return {u.id: u.username for u in users}
 
 
-def to_job_read(job: Job, details: list[JobDetail]) -> JobRead:
+def username_taken(session: Session, company_id: int, username: str, except_id: int | None = None) -> bool:
+    other = session.exec(
+        select(User).where(User.company_id == company_id, User.username_key == name_key(username))
+    ).first()
+    return other is not None and other.id != except_id
+
+
+def get_company_worker(session: Session, admin: User, worker_id: int) -> User:
+    worker = session.get(User, worker_id)
+    if worker is None or worker.company_id != admin.company_id or worker.role != Role.WORKER:
+        raise HTTPException(status_code=404, detail="Worker not found")
+    return worker
+
+
+def to_job_read(job: Job, details: list[JobDetail], worker_name: str) -> JobRead:
     return JobRead(
         **job.model_dump(),
+        worker_name=worker_name,
         total=job.unit_price * job.quantity,
         details=[DetailIn(label=d.label, value=d.value) for d in details],
     )
@@ -37,25 +81,165 @@ def details_by_job(session: Session, job_ids: list[int]) -> dict[int, list[JobDe
     grouped: dict[int, list[JobDetail]] = {job_id: [] for job_id in job_ids}
     if job_ids:
         rows = session.exec(
-            select(JobDetail).where(JobDetail.job_id.in_(job_ids)).order_by(JobDetail.position)
+            select(JobDetail).where(col(JobDetail.job_id).in_(job_ids)).order_by(JobDetail.position)
         ).all()
         for row in rows:
             grouped[row.job_id].append(row)
     return grouped
 
 
+# ---------- Sign-in ----------
+
+@app.post("/api/auth/register", response_model=LoginResult, status_code=201)
+def register_company(data: CompanyCreate, session: SessionDep):
+    """Creates a company and its admin, and logs the admin in."""
+    company_name = clean_name(data.company_name)
+    username = clean_name(data.username)
+    if not company_name or not username:
+        raise HTTPException(status_code=422, detail="Company name and username are required")
+    if find_company(session, company_name) is not None:
+        raise HTTPException(status_code=409, detail="A company with this name already exists")
+
+    company = Company(name=company_name, name_key=name_key(company_name), created_at=now())
+    session.add(company)
+    session.flush()
+    admin = User(
+        company_id=company.id,
+        username=username,
+        username_key=name_key(username),
+        email=clean_email(data.email),
+        role=Role.ADMIN,
+        created_at=now(),
+    )
+    session.add(admin)
+    session.flush()
+    token = issue_token(session, admin)
+    session.commit()
+    return LoginResult(token=token, user=to_me(admin, company))
+
+
+@app.post("/api/auth/login", response_model=LoginResult)
+def login(data: LoginIn, session: SessionDep):
+    company = find_company(session, data.company_name)
+    user = None
+    if company is not None:
+        user = session.exec(
+            select(User).where(User.company_id == company.id, User.username_key == name_key(data.username))
+        ).first()
+    if user is None:
+        raise HTTPException(status_code=401, detail="No user with this username in that company")
+    if not user.active:
+        raise HTTPException(status_code=403, detail="This user has been removed by the company admin")
+    token = issue_token(session, user)
+    session.commit()
+    return LoginResult(token=token, user=to_me(user, company))
+
+
+@app.get("/api/auth/me", response_model=Me)
+def me(user: CurrentUser, session: SessionDep):
+    return to_me(user, session.get(Company, user.company_id))
+
+
+@app.post("/api/auth/logout", status_code=204)
+def logout(user: CurrentUser, session: SessionDep, authorization: Annotated[str | None, Header()] = None):
+    token = session.get(AuthToken, authorization.removeprefix("Bearer ").strip())
+    if token is not None:
+        session.delete(token)
+        session.commit()
+
+
+# ---------- Workers (admin) ----------
+
+@app.get("/api/workers", response_model=list[UserRead])
+def list_workers(admin: AdminUser, session: SessionDep):
+    return session.exec(
+        select(User)
+        .where(User.company_id == admin.company_id, User.role == Role.WORKER)
+        .order_by(User.username_key)
+    ).all()
+
+
+@app.post("/api/workers", response_model=UserRead, status_code=201)
+def create_worker(data: WorkerCreate, admin: AdminUser, session: SessionDep):
+    username = clean_name(data.username)
+    if not username:
+        raise HTTPException(status_code=422, detail="Username is required")
+    if username_taken(session, admin.company_id, username):
+        raise HTTPException(status_code=409, detail="This username is already used in your company")
+    worker = User(
+        company_id=admin.company_id,
+        username=username,
+        username_key=name_key(username),
+        email=clean_email(data.email),
+        role=Role.WORKER,
+        created_at=now(),
+    )
+    session.add(worker)
+    session.commit()
+    session.refresh(worker)
+    return worker
+
+
+@app.patch("/api/workers/{worker_id}", response_model=UserRead)
+def update_worker(worker_id: int, data: WorkerUpdate, admin: AdminUser, session: SessionDep):
+    """Renames a worker or changes their email. Their jobs show the new name."""
+    worker = get_company_worker(session, admin, worker_id)
+    username = clean_name(data.username)
+    if not username:
+        raise HTTPException(status_code=422, detail="Username is required")
+    if username_taken(session, admin.company_id, username, except_id=worker.id):
+        raise HTTPException(status_code=409, detail="This username is already used in your company")
+    worker.username = username
+    worker.username_key = name_key(username)
+    worker.email = clean_email(data.email)
+    session.add(worker)
+    session.commit()
+    session.refresh(worker)
+    return worker
+
+
+@app.post("/api/workers/{worker_id}/remove", response_model=UserRead)
+def remove_worker(worker_id: int, admin: AdminUser, session: SessionDep):
+    """Removes a worker's access: they are logged out and can't log in. Their jobs and payments are kept."""
+    worker = get_company_worker(session, admin, worker_id)
+    worker.active = False
+    session.add(worker)
+    for token in session.exec(select(AuthToken).where(AuthToken.user_id == worker.id)).all():
+        session.delete(token)
+    session.commit()
+    session.refresh(worker)
+    return worker
+
+
+@app.post("/api/workers/{worker_id}/restore", response_model=UserRead)
+def restore_worker(worker_id: int, admin: AdminUser, session: SessionDep):
+    worker = get_company_worker(session, admin, worker_id)
+    worker.active = True
+    session.add(worker)
+    session.commit()
+    session.refresh(worker)
+    return worker
+
+
 # ---------- Jobs ----------
 
 @app.get("/api/jobs", response_model=list[JobRead])
-def list_jobs(session: SessionDep):
-    jobs = session.exec(select(Job).order_by(Job.completion_date.desc(), Job.id.desc())).all()
+def list_jobs(user: CurrentUser, session: SessionDep):
+    """A worker sees their own jobs; an admin sees every job in the company."""
+    names = company_user_ids(session, user.company_id)
+    query = select(Job).order_by(Job.completion_date.desc(), Job.id.desc())
+    if user.role == Role.WORKER:
+        query = query.where(Job.worker_id == user.id)
+    else:
+        query = query.where(col(Job.worker_id).in_(list(names)))
+    jobs = session.exec(query).all()
     details = details_by_job(session, [job.id for job in jobs])
-    return [to_job_read(job, details[job.id]) for job in jobs]
+    return [to_job_read(job, details[job.id], names.get(job.worker_id, "")) for job in jobs]
 
 
 @app.post("/api/jobs", response_model=JobRead, status_code=201)
-def create_job(data: JobCreate, session: SessionDep):
-    job = Job.model_validate(data.model_dump(exclude={"details"}))
+def create_job(data: JobCreate, worker: WorkerUser, session: SessionDep):
+    job = Job.model_validate({**data.model_dump(exclude={"details"}), "worker_id": worker.id})
     session.add(job)
     session.flush()  # gives job an id
     details = []
@@ -65,13 +249,13 @@ def create_job(data: JobCreate, session: SessionDep):
         details.append(row)
     session.commit()
     session.refresh(job)
-    return to_job_read(job, details)
+    return to_job_read(job, details, worker.username)
 
 
 @app.delete("/api/jobs/{job_id}", status_code=204)
-def delete_job(job_id: int, session: SessionDep):
+def delete_job(job_id: int, worker: WorkerUser, session: SessionDep):
     job = session.get(Job, job_id)
-    if job is None:
+    if job is None or job.worker_id != worker.id:
         raise HTTPException(status_code=404, detail="Job not found")
     if job.payment_id is not None:
         raise HTTPException(status_code=409, detail="Paid jobs cannot be deleted")
@@ -81,52 +265,28 @@ def delete_job(job_id: int, session: SessionDep):
     session.commit()
 
 
-# ---------- Quick prices ----------
-
-@app.get("/api/quick-prices", response_model=list[QuickPriceRead])
-def list_quick_prices(session: SessionDep):
-    return session.exec(select(QuickPrice).order_by(QuickPrice.id)).all()
-
-
-@app.post("/api/quick-prices", response_model=QuickPriceRead)
-def add_quick_price(data: QuickPriceCreate, session: SessionDep):
-    existing = session.exec(
-        select(QuickPrice).where(
-            QuickPrice.amount == data.amount,
-            QuickPrice.currency == data.currency,
-        )
-    ).first()
-    if existing is not None:
-        return existing
-    price = QuickPrice.model_validate(data)
-    session.add(price)
-    session.commit()
-    session.refresh(price)
-    return price
-
-
-@app.delete("/api/quick-prices/{price_id}", status_code=204)
-def delete_quick_price(price_id: int, session: SessionDep):
-    price = session.get(QuickPrice, price_id)
-    if price is None:
-        raise HTTPException(status_code=404, detail="Quick price not found")
-    session.delete(price)
-    session.commit()
-
-
 # ---------- Payments ----------
 
 @app.get("/api/payments", response_model=list[PaymentRead])
-def list_payments(session: SessionDep):
-    return session.exec(select(Payment).order_by(Payment.paid_at.desc(), Payment.id.desc())).all()
+def list_payments(user: CurrentUser, session: SessionDep):
+    query = select(Payment).order_by(Payment.paid_at.desc(), Payment.id.desc())
+    if user.role == Role.WORKER:
+        query = query.where(Payment.worker_id == user.id)
+    else:
+        query = query.where(col(Payment.worker_id).in_(list(company_user_ids(session, user.company_id))))
+    return session.exec(query).all()
 
 
 @app.post("/api/payments", response_model=PaymentRead, status_code=201)
-def mark_unpaid_jobs_paid(session: SessionDep):
-    unpaid = session.exec(select(Job).where(Job.payment_id.is_(None))).all()
+def mark_worker_paid(data: PaymentCreate, admin: AdminUser, session: SessionDep):
+    """Marks every unpaid job of one worker as paid."""
+    worker = get_company_worker(session, admin, data.worker_id)
+    unpaid = session.exec(
+        select(Job).where(Job.worker_id == worker.id, col(Job.payment_id).is_(None))
+    ).all()
     if not unpaid:
-        raise HTTPException(status_code=409, detail="There are no unpaid jobs")
-    payment = Payment(paid_at=datetime.now(UTC))
+        raise HTTPException(status_code=409, detail="This worker has no unpaid jobs")
+    payment = Payment(worker_id=worker.id, paid_at=now())
     session.add(payment)
     session.flush()  # gives payment an id
     for job in unpaid:
@@ -138,35 +298,73 @@ def mark_unpaid_jobs_paid(session: SessionDep):
 
 
 @app.delete("/api/payments/{payment_id}", status_code=204)
-def undo_payment(payment_id: int, session: SessionDep):
+def undo_payment(payment_id: int, admin: AdminUser, session: SessionDep):
     payment = session.get(Payment, payment_id)
     if payment is None:
         raise HTTPException(status_code=404, detail="Payment not found")
-    jobs = session.exec(select(Job).where(Job.payment_id == payment_id)).all()
-    for job in jobs:
+    get_company_worker(session, admin, payment.worker_id)  # 404 if it's another company's
+    for job in session.exec(select(Job).where(Job.payment_id == payment_id)).all():
         job.payment_id = None
         session.add(job)
     session.delete(payment)
     session.commit()
 
 
-# ---------- Saved detail cards ----------
+# ---------- Quick prices (the current user's own) ----------
 
-@app.get("/api/saved-details", response_model=list[SavedDetailRead])
-def list_saved_details(session: SessionDep):
-    return session.exec(select(SavedDetail).order_by(SavedDetail.id)).all()
+@app.get("/api/quick-prices", response_model=list[QuickPriceRead])
+def list_quick_prices(user: CurrentUser, session: SessionDep):
+    return session.exec(select(QuickPrice).where(QuickPrice.user_id == user.id).order_by(QuickPrice.id)).all()
 
 
-@app.post("/api/saved-details", response_model=SavedDetailRead)
-def add_saved_detail(data: DetailIn, session: SessionDep):
-    label = data.label.strip()
-    value = data.value.strip()
+@app.post("/api/quick-prices", response_model=QuickPriceRead)
+def add_quick_price(data: QuickPriceCreate, user: CurrentUser, session: SessionDep):
     existing = session.exec(
-        select(SavedDetail).where(SavedDetail.label == label, SavedDetail.value == value)
+        select(QuickPrice).where(
+            QuickPrice.user_id == user.id,
+            QuickPrice.amount == data.amount,
+            QuickPrice.currency == data.currency,
+        )
     ).first()
     if existing is not None:
         return existing
-    saved = SavedDetail(label=label, value=value)
+    price = QuickPrice.model_validate({**data.model_dump(), "user_id": user.id})
+    session.add(price)
+    session.commit()
+    session.refresh(price)
+    return price
+
+
+@app.delete("/api/quick-prices/{price_id}", status_code=204)
+def delete_quick_price(price_id: int, user: CurrentUser, session: SessionDep):
+    price = session.get(QuickPrice, price_id)
+    if price is None or price.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Quick price not found")
+    session.delete(price)
+    session.commit()
+
+
+# ---------- Saved detail cards (the current user's own) ----------
+
+@app.get("/api/saved-details", response_model=list[SavedDetailRead])
+def list_saved_details(user: CurrentUser, session: SessionDep):
+    return session.exec(select(SavedDetail).where(SavedDetail.user_id == user.id).order_by(SavedDetail.id)).all()
+
+
+@app.post("/api/saved-details", response_model=SavedDetailRead)
+def add_saved_detail(data: DetailIn, user: CurrentUser, session: SessionDep):
+    label = data.label.strip()
+    value = data.value.strip()
+    existing = session.exec(
+        select(SavedDetail).where(
+            SavedDetail.user_id == user.id,
+            SavedDetail.label == label,
+            SavedDetail.value == value,
+        )
+    ).first()
+    if existing is not None:
+        return existing
+    saved = SavedDetail(user_id=user.id, label=label, value=value)
     session.add(saved)
     session.commit()
     session.refresh(saved)
@@ -174,9 +372,9 @@ def add_saved_detail(data: DetailIn, session: SessionDep):
 
 
 @app.delete("/api/saved-details/{detail_id}", status_code=204)
-def delete_saved_detail(detail_id: int, session: SessionDep):
+def delete_saved_detail(detail_id: int, user: CurrentUser, session: SessionDep):
     saved = session.get(SavedDetail, detail_id)
-    if saved is None:
+    if saved is None or saved.user_id != user.id:
         raise HTTPException(status_code=404, detail="Saved detail not found")
     session.delete(saved)
     session.commit()

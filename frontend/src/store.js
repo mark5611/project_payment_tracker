@@ -1,6 +1,6 @@
 // Shared state and helpers used by every tab
 import { ref } from 'vue';
-import { api } from './api.js';
+import { api, getToken, setToken, setUnauthorizedHandler } from './api.js';
 
 // Stored as ISO codes in the database, shown as symbols in the UI
 export const CURRENCIES = [
@@ -13,6 +13,12 @@ export const jobs = ref([]);
 export const quickPrices = ref([]);
 export const payments = ref([]);
 export const savedDetails = ref([]);
+export const workers = ref([]); // admin only
+
+// Logged-in user: { id, username, email, role, company_id, company_name }, or null
+export const currentUser = ref(null);
+// True until we know whether a saved sign-in is still valid
+export const checkingLogin = ref(true);
 
 export const error = ref('');
 export const successMessage = ref('');
@@ -70,17 +76,87 @@ export async function run(action, failMessage) {
 
 export function loadAll() {
     return run(async () => {
-        const [prices, savedJobs, savedPayments, details] = await Promise.all([
-            api.listQuickPrices(),
+        const isAdmin = currentUser.value?.role === 'admin';
+        const [savedJobs, savedPayments, extra] = await Promise.all([
             api.listJobs(),
             api.listPayments(),
-            api.listSavedDetails(),
+            // Admins manage workers; workers have their own quick prices and detail cards
+            isAdmin ? api.listWorkers() : Promise.all([api.listQuickPrices(), api.listSavedDetails()]),
         ]);
-        quickPrices.value = prices;
         jobs.value = savedJobs;
         payments.value = savedPayments;
-        savedDetails.value = details;
+        if (isAdmin) {
+            workers.value = extra;
+        }
+        else {
+            [quickPrices.value, savedDetails.value] = extra;
+        }
     }, 'Sorry, the saved data could not be loaded. Please try again.');
+}
+
+// ---------- Sign-in ----------
+
+function clearData() {
+    jobs.value = [];
+    quickPrices.value = [];
+    payments.value = [];
+    savedDetails.value = [];
+    workers.value = [];
+    clearMessages();
+}
+
+function signedIn(result) {
+    setToken(result.token);
+    currentUser.value = result.user;
+    clearData();
+    loadAll();
+}
+
+function signedOut() {
+    setToken(null);
+    currentUser.value = null;
+    clearData();
+}
+
+setUnauthorizedHandler(signedOut);
+
+// On page load: reuse a saved sign-in if the server still accepts it
+export async function restoreLogin() {
+    checkingLogin.value = true;
+    try {
+        if (getToken()) {
+            currentUser.value = await api.me();
+            loadAll();
+        }
+    }
+    catch (e) {
+        if (e.status !== 401) {
+            console.error(e);
+            error.value = 'Sorry, the server could not be reached. Please try again.';
+        }
+    }
+    finally {
+        checkingLogin.value = false;
+    }
+}
+
+export async function login(companyName, username) {
+    signedIn(await api.login({ company_name: companyName, username }));
+}
+
+export async function registerCompany(companyName, username, email) {
+    signedIn(await api.register({ company_name: companyName, username, email: email || null }));
+}
+
+export async function logout() {
+    try {
+        await api.logout();
+    }
+    catch (e) {
+        // Already signed out on the server; sign out here anyway
+        console.error(e);
+    }
+    signedOut();
 }
 
 // Small wrapper so localStorage problems never break the page

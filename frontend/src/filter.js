@@ -3,6 +3,7 @@
 export function emptyFilter() {
     return {
         mode: 'group', // 'group' or 'individual'
+        workerId: '', // admin only; '' = every worker
         name: '',
         status: 'all', // 'all', 'paid' or 'unpaid'
         completedFrom: '',
@@ -13,7 +14,7 @@ export function emptyFilter() {
 }
 
 export function isFilterActive(f) {
-    return f.name.trim() !== '' || f.status !== 'all' || f.completedFrom !== '' || f.completedTo !== ''
+    return f.workerId !== '' || f.name.trim() !== '' || f.status !== 'all' || f.completedFrom !== '' || f.completedTo !== ''
         || f.paidFrom !== '' || f.paidTo !== '';
 }
 
@@ -38,6 +39,9 @@ function inRange(value, from, to) {
 
 // payment is the job's payment ({ id, paid_at }) or null when unpaid
 export function jobMatches(job, payment, f) {
+    if (f.workerId !== '' && job.worker_id !== Number(f.workerId)) {
+        return false;
+    }
     const name = f.name.trim().toLowerCase();
     if (name && !job.task_name.toLowerCase().includes(name)) {
         return false;

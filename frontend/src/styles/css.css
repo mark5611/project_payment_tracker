@@ -86,3 +86,10 @@ main.container{
 .remove:hover .remove-x{
     stroke: #fff;
 }
+
+/* Save/Cancel line up with the inputs (below their labels) on wide screens */
+@media (min-width: 768px){
+    .edit-actions{
+        padding-top: 1.75rem;
+    }
+}

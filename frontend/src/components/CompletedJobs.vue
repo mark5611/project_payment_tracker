@@ -1,101 +1,114 @@
 <template>
     <div>
-        <JobFilter v-model="filter" />
+        <JobFilter v-model="filter" :workers="isAdmin ? workers : []" />
 
         <p class="text-body-secondary" v-if="filterActive && !matchedJobs.length">No jobs match the filter.</p>
 
-        <!-- ===== Job groups ===== -->
+        <!-- ===== Job groups (admin: one section per worker) ===== -->
         <template v-if="filter.mode === 'group'">
-            <!-- Unpaid jobs: everything completed since the last payment, listed one by one -->
-            <section class="card mb-4" v-if="!filterActive || shownUnpaid.length">
-                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-                    <div class="d-flex align-items-center gap-2">
-                        <span class="badge text-bg-warning">Unpaid</span>
-                        <span class="text-body-secondary">{{ jobCount(shownUnpaid.length) }}</span>
-                    </div>
-                    <div class="d-flex align-items-center gap-3">
-                        <span class="fw-bold">{{ formatTotals(shownUnpaid) }}</span>
-                        <ConfirmButton
-                            v-if="isAdmin"
-                            button-class="btn btn-success btn-sm"
-                            :title="filterActive ? 'Clear the filter to mark jobs as paid' : undefined"
-                            :disabled="!unpaidJobs.length || filterActive || busy"
-                            @confirm="markAllPaid"
-                        >
-                            Mark as paid
-                        </ConfirmButton>
-                    </div>
-                </div>
-                <div class="card-body py-2 small text-body-secondary border-bottom" v-if="isAdmin && filterActive">
-                    Clear the filter to mark jobs as paid. Marking always covers every unpaid job.
-                </div>
-                <p class="card-body text-body-secondary mb-0" v-if="!shownUnpaid.length">No unpaid jobs.</p>
-                <ul class="list-group list-group-flush" v-else>
-                    <li
-                        class="list-group-item job-row d-flex justify-content-between align-items-center gap-2"
-                        :class="{ match: filterActive }"
-                        v-for="job in shownUnpaid"
-                        :key="job.id"
-                        v-bind="rowProps(job)"
-                    >
-                        <JobLine :job="job" />
-                        <div class="d-flex align-items-center gap-3">
-                            <span class="fw-semibold text-nowrap">{{ formatPrice(job.total, job.currency) }}</span>
-                            <ConfirmButton
-                                @click.stop
-                                v-if="!isAdmin"
-                                button-class="btn-close"
-                                title="Delete"
-                                :disabled="busy"
-                                @confirm="removeJob(job)"
-                            />
-                        </div>
-                    </li>
-                </ul>
-            </section>
+            <section class="worker-section mb-5" v-for="section in sections" :key="section.key">
+                <h2 class="h5 d-flex flex-wrap align-items-center gap-2 mb-3" v-if="isAdmin">
+                    {{ section.worker.username }}
+                    <span class="badge rounded-pill text-bg-secondary fs-6 fw-normal" v-if="!section.worker.active">Removed</span>
+                    <span class="badge rounded-pill text-bg-warning fs-6 fw-normal" v-if="section.allUnpaid.length">
+                        {{ section.allUnpaid.length }} unpaid
+                    </span>
+                </h2>
 
-            <!-- Paid batches, newest first, each collapsed into one row -->
-            <h2 class="h6 text-body-secondary mb-2" v-if="shownBatches.length">Paid</h2>
-            <div class="list-group">
-                <div class="list-group-item p-0" v-for="batch in shownBatches" :key="batch.payment.id">
-                    <button
-                        type="button"
-                        class="batch-toggle btn w-100 d-flex flex-wrap justify-content-between align-items-center gap-2 px-3 py-2 text-start"
-                        :aria-expanded="isOpen(batch.payment.id)"
-                        @click="toggle(batch.payment.id)"
-                    >
-                        <span class="d-flex align-items-center gap-2">
-                            <span class="chevron" :class="{ open: isOpen(batch.payment.id) }"></span>
-                            <span class="badge text-bg-success">Paid</span>
-                            <span>{{ formatDateTime(batch.payment.paid_at) }}</span>
-                            <span class="text-body-secondary">· {{ jobCount(batch.jobs.length) }}</span>
-                            <span class="badge rounded-pill text-bg-primary" v-if="filterActive">
-                                {{ batch.matchCount }} matching
-                            </span>
-                        </span>
-                        <span class="fw-bold">{{ formatTotals(batch.jobs) }}</span>
-                    </button>
-                    <div class="border-top" v-if="isOpen(batch.payment.id)">
-                        <ul class="list-group list-group-flush">
-                            <li
-                                class="list-group-item job-row d-flex justify-content-between align-items-center gap-2 ps-5"
-                                :class="{ match: filterActive && matchedIds.has(job.id) }"
-                                v-for="job in batch.jobs"
-                                :key="job.id"
-                                v-bind="rowProps(job)"
+                <!-- Unpaid jobs: everything completed since the last payment, listed one by one -->
+                <section class="card mb-4" v-if="!filterActive || section.unpaid.length">
+                    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="badge text-bg-warning">Unpaid</span>
+                            <span class="text-body-secondary">{{ jobCount(section.unpaid.length) }}</span>
+                        </div>
+                        <div class="d-flex align-items-center gap-3">
+                            <span class="fw-bold">{{ formatTotals(section.unpaid) }}</span>
+                            <ConfirmButton
+                                v-if="isAdmin"
+                                button-class="btn btn-success btn-sm"
+                                :title="filterActive ? 'Clear the filter to mark jobs as paid' : undefined"
+                                :disabled="!section.allUnpaid.length || filterActive || busy"
+                                @confirm="markWorkerPaid(section)"
                             >
-                                <JobLine :job="job" />
-                                <span class="text-nowrap">{{ formatPrice(job.total, job.currency) }}</span>
-                            </li>
-                        </ul>
-                        <div class="px-3 py-2 border-top text-end" v-if="isAdmin">
-                            <ConfirmButton button-class="btn btn-outline-danger btn-sm" :disabled="busy" @confirm="undoPayment(batch)">
-                                Undo payment
+                                Mark as paid
                             </ConfirmButton>
                         </div>
                     </div>
+                    <div class="card-body py-2 small text-body-secondary border-bottom" v-if="isAdmin && filterActive">
+                        Clear the filter to mark jobs as paid. Marking always covers all of this worker's unpaid jobs.
+                    </div>
+                    <p class="card-body text-body-secondary mb-0" v-if="!section.unpaid.length">No unpaid jobs.</p>
+                    <ul class="list-group list-group-flush" v-else>
+                        <li
+                            class="list-group-item job-row d-flex justify-content-between align-items-center gap-2"
+                            :class="{ match: filterActive }"
+                            v-for="job in section.unpaid"
+                            :key="job.id"
+                            v-bind="rowProps(job)"
+                        >
+                            <JobLine :job="job" />
+                            <div class="d-flex align-items-center gap-3">
+                                <span class="fw-semibold text-nowrap">{{ formatPrice(job.total, job.currency) }}</span>
+                                <ConfirmButton
+                                    @click.stop
+                                    v-if="!isAdmin"
+                                    button-class="btn-close"
+                                    title="Delete"
+                                    :disabled="busy"
+                                    @confirm="removeJob(job)"
+                                />
+                            </div>
+                        </li>
+                    </ul>
+                </section>
+
+                <!-- Paid batches, newest first, each collapsed into one row -->
+                <h3 class="h6 text-body-secondary mb-2" v-if="section.batches.length">Paid</h3>
+                <div class="list-group">
+                    <div class="list-group-item p-0" v-for="batch in section.batches" :key="batch.payment.id">
+                        <button
+                            type="button"
+                            class="batch-toggle btn w-100 d-flex flex-wrap justify-content-between align-items-center gap-2 px-3 py-2 text-start"
+                            :aria-expanded="isOpen(batch.payment.id)"
+                            @click="toggle(batch.payment.id)"
+                        >
+                            <span class="d-flex align-items-center gap-2">
+                                <span class="chevron" :class="{ open: isOpen(batch.payment.id) }"></span>
+                                <span class="badge text-bg-success">Paid</span>
+                                <span>{{ formatDateTime(batch.payment.paid_at) }}</span>
+                                <span class="text-body-secondary">· {{ jobCount(batch.jobs.length) }}</span>
+                                <span class="badge rounded-pill text-bg-primary" v-if="filterActive">
+                                    {{ batch.matchCount }} matching
+                                </span>
+                            </span>
+                            <span class="fw-bold">{{ formatTotals(batch.jobs) }}</span>
+                        </button>
+                        <div class="border-top" v-if="isOpen(batch.payment.id)">
+                            <ul class="list-group list-group-flush">
+                                <li
+                                    class="list-group-item job-row d-flex justify-content-between align-items-center gap-2 ps-5"
+                                    :class="{ match: filterActive && matchedIds.has(job.id) }"
+                                    v-for="job in batch.jobs"
+                                    :key="job.id"
+                                    v-bind="rowProps(job)"
+                                >
+                                    <JobLine :job="job" />
+                                    <span class="text-nowrap">{{ formatPrice(job.total, job.currency) }}</span>
+                                </li>
+                            </ul>
+                            <div class="px-3 py-2 border-top text-end" v-if="isAdmin">
+                                <ConfirmButton button-class="btn btn-outline-danger btn-sm" :disabled="busy" @confirm="undoPayment(batch)">
+                                    Undo payment
+                                </ConfirmButton>
+                            </div>
+                        </div>
+                    </div>
                 </div>
-            </div>
+            </section>
+            <p class="text-body-secondary" v-if="isAdmin && !workers.length">
+                No workers yet. Add them on the Workers tab.
+            </p>
         </template>
 
         <!-- ===== Individual jobs ===== -->
@@ -116,7 +129,7 @@
                             Paid {{ formatDateTime(paymentOf(job).paid_at) }}
                         </span>
                         <span class="badge text-bg-warning" v-else>Unpaid</span>
-                        <JobLine :job="job" />
+                        <JobLine :job="job" :show-worker="isAdmin" />
                     </div>
                     <div class="d-flex align-items-center gap-3">
                         <span class="fw-semibold text-nowrap">{{ formatPrice(job.total, job.currency) }}</span>
@@ -134,7 +147,7 @@
         </template>
         <p class="text-body-secondary" v-else-if="!filterActive">No completed jobs yet.</p>
 
-        <JobDetailsModal v-if="openJob" :job="openJob" :payment="paymentOf(openJob)" @close="openJobId = null" />
+        <JobDetailsModal v-if="openJob" :job="openJob" :payment="paymentOf(openJob)" :show-worker="isAdmin" @close="openJobId = null" />
     </div>
 </template>
 
@@ -153,22 +166,23 @@ import {
     payments,
     run,
     successMessage,
+    workers,
 } from '../store.js';
 
-defineProps({
+const props = defineProps({
     isAdmin: { type: Boolean, required: true },
 });
 
 // Task name with date and quantity underneath, shared by every list
 const JobLine = props => {
     return h('div', [
-        h('div', { class: 'fw-semibold' }, props.job.task_name),
+        h('div', { class: 'fw-semibold' }, props.showWorker ? `${props.job.task_name} · ${props.job.worker_name}` : props.job.task_name),
         h('small', { class: 'text-body-secondary' },
             `${props.job.completion_date} · ${props.job.quantity} × ${formatPrice(props.job.unit_price, props.job.currency)}`
             + (props.job.details?.length ? ` · ${props.job.details.length} detail${props.job.details.length === 1 ? '' : 's'}` : '')),
     ]);
 };
-JobLine.props = ['job'];
+JobLine.props = ['job', 'showWorker'];
 
 const busy = ref(false);
 
@@ -224,26 +238,37 @@ const matchedIds = computed(() => {
     return new Set(matchedJobs.value.map(job => job.id));
 });
 
-const unpaidJobs = computed(() => {
-    return jobs.value.filter(job => job.payment_id === null);
-});
-
-// Unpaid jobs are returned one by one
-const shownUnpaid = computed(() => {
-    return unpaidJobs.value.filter(job => matchedIds.value.has(job.id));
-});
-
-// A paid job that matches returns its whole group
-const shownBatches = computed(() => {
-    const batches = payments.value.map(payment => {
-        const batchJobs = jobs.value.filter(job => job.payment_id === payment.id);
-        const matchCount = batchJobs.filter(job => matchedIds.value.has(job.id)).length;
-        return { payment, jobs: batchJobs, matchCount };
-    });
-    if (!filterActive.value) {
-        return batches;
+// One section per worker for the admin; a worker gets a single section with their own jobs.
+// Inside a section, unpaid jobs are returned one by one and a matching paid job returns its whole group.
+const sections = computed(() => {
+    // Active workers first, then removed ones; alphabetical within each
+    const owners = props.isAdmin
+        ? [...workers.value].sort((a, b) => (b.active - a.active) || a.username.localeCompare(b.username))
+        : [null];
+    const result = [];
+    for (const worker of owners) {
+        const belongs = item => worker === null || item.worker_id === worker.id;
+        const allUnpaid = jobs.value.filter(job => job.payment_id === null && belongs(job));
+        const unpaid = allUnpaid.filter(job => matchedIds.value.has(job.id));
+        let batches = payments.value.filter(belongs).map(payment => {
+            const batchJobs = jobs.value.filter(job => job.payment_id === payment.id);
+            const matchCount = batchJobs.filter(job => matchedIds.value.has(job.id)).length;
+            return { payment, jobs: batchJobs, matchCount };
+        });
+        // A removed worker only keeps a section while they have jobs
+        if (worker && !worker.active && !jobs.value.some(belongs)) {
+            continue;
+        }
+        if (filterActive.value) {
+            batches = batches.filter(batch => batch.matchCount > 0);
+            // While filtering, hide workers with nothing that matches
+            if (!unpaid.length && !batches.length) {
+                continue;
+            }
+        }
+        result.push({ key: worker ? worker.id : 'me', worker, allUnpaid, unpaid, batches });
     }
-    return batches.filter(batch => batch.matchCount > 0);
+    return result;
 });
 
 // A new filter opens every matching group again
@@ -285,18 +310,19 @@ async function withBusy(action) {
     }
 }
 
-function markAllPaid() {
-    const count = unpaidJobs.value.length;
+function markWorkerPaid(section) {
+    const count = section.allUnpaid.length;
+    const worker = section.worker;
     withBusy(() => {
         return run(async () => {
-            const payment = await api.markAllPaid();
+            const payment = await api.markWorkerPaid(worker.id);
             for (const job of jobs.value) {
-                if (job.payment_id === null) {
+                if (job.payment_id === null && job.worker_id === worker.id) {
                     job.payment_id = payment.id;
                 }
             }
             payments.value.unshift(payment);
-            successMessage.value = `${jobCount(count)} marked as paid.`;
+            successMessage.value = `${jobCount(count)} of ${worker.username} marked as paid.`;
         }, 'Sorry, the jobs could not be marked as paid. Please try again.');
     });
 }

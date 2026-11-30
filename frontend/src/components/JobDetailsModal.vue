@@ -14,6 +14,10 @@
                                 <span class="badge text-bg-success" v-if="payment">Paid {{ formatDateTime(payment.paid_at) }}</span>
                                 <span class="badge text-bg-warning" v-else>Unpaid</span>
                             </dd>
+                            <template v-if="showWorker">
+                                <dt class="col-5 fw-normal text-body-secondary">Worker</dt>
+                                <dd class="col-7">{{ job.worker_name }}</dd>
+                            </template>
                             <dt class="col-5 fw-normal text-body-secondary">Completion Date</dt>
                             <dd class="col-7">{{ job.completion_date }}</dd>
                             <dt class="col-5 fw-normal text-body-secondary">Price</dt>
@@ -54,6 +58,7 @@ import { formatDateTime, formatPrice } from '../store.js';
 defineProps({
     job: { type: Object, required: true },
     payment: { type: Object, default: null },
+    showWorker: { type: Boolean, default: false },
 });
 const emit = defineEmits(['close']);
 

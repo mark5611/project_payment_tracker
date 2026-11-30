@@ -18,6 +18,13 @@
         </div>
         <div class="card-body" v-if="open">
             <div class="row g-3">
+                <div class="col-md-12" v-if="workers.length">
+                    <label for="filterWorker" class="form-label">Worker</label>
+                    <select id="filterWorker" class="form-select" v-model="filter.workerId">
+                        <option value="">Every worker</option>
+                        <option v-for="w in workers" :key="w.id" :value="String(w.id)">{{ w.username }}{{ w.active ? '' : ' (removed)' }}</option>
+                    </select>
+                </div>
                 <div class="col-md-8">
                     <label for="filterName" class="form-label">Name</label>
                     <input type="search" id="filterName" class="form-control" placeholder="Task name contains…" v-model="filter.name">
@@ -56,12 +63,19 @@ import { computed, ref } from 'vue';
 import { emptyFilter } from '../filter.js';
 
 const filter = defineModel({ type: Object, required: true });
+defineProps({
+    // Admin only: lets the admin filter by worker (an empty list hides the field)
+    workers: { type: Array, default: () => [] },
+});
 const open = ref(false);
 
 // Number of filled-in conditions (the group/individual switch doesn't count)
 const activeCount = computed(() => {
     const f = filter.value;
     let count = 0;
+    if (f.workerId !== '') {
+        count++;
+    }
     if (f.name.trim() !== '') {
         count++;
     }
