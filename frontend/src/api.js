@@ -95,6 +95,15 @@ export const api = {
     createWorker(data) {
         return request('POST', '/api/workers', data);
     },
+    updateWorker(id, data) {
+        return request('PATCH', `/api/workers/${id}`, data);
+    },
+    removeWorker(id) {
+        return request('POST', `/api/workers/${id}/remove`);
+    },
+    restoreWorker(id) {
+        return request('POST', `/api/workers/${id}/restore`);
+    },
     listJobs() {
         return request('GET', '/api/jobs');
     },

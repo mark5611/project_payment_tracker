@@ -36,6 +36,8 @@ class User(SQLModel, table=True):
     username_key: str
     email: str | None = None
     role: Role = Field(max_length=10)
+    # False = removed by the admin: can't log in, but their jobs and payments are kept
+    active: bool = Field(default=True, sa_column_kwargs={"server_default": "1"})
     created_at: datetime
 
 
@@ -62,11 +64,17 @@ class WorkerCreate(SQLModel):
     email: str | None = Field(default=None, max_length=254)
 
 
+class WorkerUpdate(SQLModel):
+    username: str = Field(min_length=1, max_length=50)
+    email: str | None = Field(default=None, max_length=254)
+
+
 class UserRead(SQLModel):
     id: int
     username: str
     email: str | None
     role: Role
+    active: bool
 
 
 class Me(UserRead):

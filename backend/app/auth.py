@@ -49,6 +49,7 @@ def to_me(user: User, company: Company) -> Me:
         username=user.username,
         email=user.email,
         role=user.role,
+        active=user.active,
         company_id=company.id,
         company_name=company.name,
     )
@@ -61,7 +62,7 @@ def get_current_user(session: SessionDep, authorization: Annotated[str | None, H
     if token is None:
         raise HTTPException(status_code=401, detail="Not logged in")
     user = session.get(User, token.user_id)
-    if user is None:
+    if user is None or not user.active:
         raise HTTPException(status_code=401, detail="Not logged in")
     return user
 

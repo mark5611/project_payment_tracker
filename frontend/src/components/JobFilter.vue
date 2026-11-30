@@ -22,7 +22,7 @@
                     <label for="filterWorker" class="form-label">Worker</label>
                     <select id="filterWorker" class="form-select" v-model="filter.workerId">
                         <option value="">Every worker</option>
-                        <option v-for="w in workers" :key="w.id" :value="String(w.id)">{{ w.username }}</option>
+                        <option v-for="w in workers" :key="w.id" :value="String(w.id)">{{ w.username }}{{ w.active ? '' : ' (removed)' }}</option>
                     </select>
                 </div>
                 <div class="col-md-8">

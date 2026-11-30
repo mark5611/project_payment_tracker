@@ -143,6 +143,9 @@ async function submit() {
         if (e.status === 401) {
             serverError.value = 'No user with this username in that company. Check both names and try again.';
         }
+        else if (e.status === 403) {
+            serverError.value = 'This user has been removed by the company admin.';
+        }
         else if (e.status === 409) {
             serverFieldErrors.value = { companyName: 'A company with this name already exists' };
         }

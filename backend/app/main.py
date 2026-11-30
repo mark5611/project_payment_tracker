@@ -40,6 +40,7 @@ from .models import (
     User,
     UserRead,
     WorkerCreate,
+    WorkerUpdate,
 )
 
 app = FastAPI(title="PaymentTracker API")
@@ -51,6 +52,13 @@ def company_user_ids(session: Session, company_id: int) -> dict[int, str]:
     """id -> username for everyone in the company."""
     users = session.exec(select(User).where(User.company_id == company_id)).all()
     return {u.id: u.username for u in users}
+
+
+def username_taken(session: Session, company_id: int, username: str, except_id: int | None = None) -> bool:
+    other = session.exec(
+        select(User).where(User.company_id == company_id, User.username_key == name_key(username))
+    ).first()
+    return other is not None and other.id != except_id
 
 
 def get_company_worker(session: Session, admin: User, worker_id: int) -> User:
@@ -120,6 +128,8 @@ def login(data: LoginIn, session: SessionDep):
         ).first()
     if user is None:
         raise HTTPException(status_code=401, detail="No user with this username in that company")
+    if not user.active:
+        raise HTTPException(status_code=403, detail="This user has been removed by the company admin")
     token = issue_token(session, user)
     session.commit()
     return LoginResult(token=token, user=to_me(user, company))
@@ -154,10 +164,7 @@ def create_worker(data: WorkerCreate, admin: AdminUser, session: SessionDep):
     username = clean_name(data.username)
     if not username:
         raise HTTPException(status_code=422, detail="Username is required")
-    taken = session.exec(
-        select(User).where(User.company_id == admin.company_id, User.username_key == name_key(username))
-    ).first()
-    if taken is not None:
+    if username_taken(session, admin.company_id, username):
         raise HTTPException(status_code=409, detail="This username is already used in your company")
     worker = User(
         company_id=admin.company_id,
@@ -167,6 +174,47 @@ def create_worker(data: WorkerCreate, admin: AdminUser, session: SessionDep):
         role=Role.WORKER,
         created_at=now(),
     )
+    session.add(worker)
+    session.commit()
+    session.refresh(worker)
+    return worker
+
+
+@app.patch("/api/workers/{worker_id}", response_model=UserRead)
+def update_worker(worker_id: int, data: WorkerUpdate, admin: AdminUser, session: SessionDep):
+    """Renames a worker or changes their email. Their jobs show the new name."""
+    worker = get_company_worker(session, admin, worker_id)
+    username = clean_name(data.username)
+    if not username:
+        raise HTTPException(status_code=422, detail="Username is required")
+    if username_taken(session, admin.company_id, username, except_id=worker.id):
+        raise HTTPException(status_code=409, detail="This username is already used in your company")
+    worker.username = username
+    worker.username_key = name_key(username)
+    worker.email = clean_email(data.email)
+    session.add(worker)
+    session.commit()
+    session.refresh(worker)
+    return worker
+
+
+@app.post("/api/workers/{worker_id}/remove", response_model=UserRead)
+def remove_worker(worker_id: int, admin: AdminUser, session: SessionDep):
+    """Removes a worker's access: they are logged out and can't log in. Their jobs and payments are kept."""
+    worker = get_company_worker(session, admin, worker_id)
+    worker.active = False
+    session.add(worker)
+    for token in session.exec(select(AuthToken).where(AuthToken.user_id == worker.id)).all():
+        session.delete(token)
+    session.commit()
+    session.refresh(worker)
+    return worker
+
+
+@app.post("/api/workers/{worker_id}/restore", response_model=UserRead)
+def restore_worker(worker_id: int, admin: AdminUser, session: SessionDep):
+    worker = get_company_worker(session, admin, worker_id)
+    worker.active = True
     session.add(worker)
     session.commit()
     session.refresh(worker)

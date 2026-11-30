@@ -9,6 +9,7 @@
             <section class="worker-section mb-5" v-for="section in sections" :key="section.key">
                 <h2 class="h5 d-flex flex-wrap align-items-center gap-2 mb-3" v-if="isAdmin">
                     {{ section.worker.username }}
+                    <span class="badge rounded-pill text-bg-secondary fs-6 fw-normal" v-if="!section.worker.active">Removed</span>
                     <span class="badge rounded-pill text-bg-warning fs-6 fw-normal" v-if="section.allUnpaid.length">
                         {{ section.allUnpaid.length }} unpaid
                     </span>
@@ -240,7 +241,10 @@ const matchedIds = computed(() => {
 // One section per worker for the admin; a worker gets a single section with their own jobs.
 // Inside a section, unpaid jobs are returned one by one and a matching paid job returns its whole group.
 const sections = computed(() => {
-    const owners = props.isAdmin ? workers.value : [null];
+    // Active workers first, then removed ones; alphabetical within each
+    const owners = props.isAdmin
+        ? [...workers.value].sort((a, b) => (b.active - a.active) || a.username.localeCompare(b.username))
+        : [null];
     const result = [];
     for (const worker of owners) {
         const belongs = item => worker === null || item.worker_id === worker.id;
@@ -251,6 +255,10 @@ const sections = computed(() => {
             const matchCount = batchJobs.filter(job => matchedIds.value.has(job.id)).length;
             return { payment, jobs: batchJobs, matchCount };
         });
+        // A removed worker only keeps a section while they have jobs
+        if (worker && !worker.active && !jobs.value.some(belongs)) {
+            continue;
+        }
         if (filterActive.value) {
             batches = batches.filter(batch => batch.matchCount > 0);
             // While filtering, hide workers with nothing that matches
