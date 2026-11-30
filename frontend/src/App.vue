@@ -1,7 +1,10 @@
 <template>
+    <!-- Outside the work area: top right corner of the window on desktop, top of the page on small screens -->
+    <PreferencesBar class="preferences-bar" />
+
     <main class="container py-4">
         <div class="text-center py-5" v-if="checkingLogin">
-            <span class="spinner-border" role="status" aria-label="Loading"></span>
+            <span class="spinner-border" role="status" :aria-label="$t('app.loading')"></span>
         </div>
 
         <template v-else-if="!currentUser">
@@ -14,21 +17,21 @@
                 <ul class="nav nav-tabs border-bottom-0 flex-grow-1">
                     <li class="nav-item" v-for="tab in visibleTabs" :key="tab.id">
                         <button type="button" class="nav-link" :class="{ active: activeTab === tab.id }" @click="activeTab = tab.id">
-                            {{ tab.label }}
+                            {{ $t(tab.label) }}
                             <span class="badge rounded-pill text-bg-warning ms-1" v-if="tab.id === 'completed' && unpaidCount">
                                 {{ unpaidCount }}
                             </span>
                         </button>
                     </li>
                 </ul>
-                <div class="d-flex align-items-center gap-3 pb-2">
+                <div class="d-flex flex-wrap align-items-center gap-3 pb-2">
                     <div class="text-end lh-sm">
                         <div class="fw-semibold">{{ currentUser.username }}</div>
                         <small class="text-body-secondary">
-                            {{ currentUser.company_name }} · {{ isAdmin ? 'Admin' : 'Worker' }}
+                            {{ currentUser.company_name }} · {{ isAdmin ? $t('app.admin') : $t('app.worker') }}
                         </small>
                     </div>
-                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="logout">Log out</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="logout">{{ $t('app.logOut') }}</button>
                 </div>
             </div>
 
@@ -47,6 +50,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import CompletedJobs from './components/CompletedJobs.vue';
 import LoginPage from './components/LoginPage.vue';
 import NewEntry from './components/NewEntry.vue';
+import PreferencesBar from './components/PreferencesBar.vue';
 import WorkersTab from './components/WorkersTab.vue';
 import {
     checkingLogin,
@@ -60,9 +64,9 @@ import {
 } from './store.js';
 
 const TABS = [
-    { id: 'entry', label: 'New Entry', roles: ['worker'] },
-    { id: 'completed', label: 'Completed Jobs', roles: ['worker', 'admin'] },
-    { id: 'workers', label: 'Workers', roles: ['admin'] },
+    { id: 'entry', label: 'tabs.entry', roles: ['worker'] },
+    { id: 'completed', label: 'tabs.completed', roles: ['worker', 'admin'] },
+    { id: 'workers', label: 'tabs.workers', roles: ['admin'] },
 ];
 // Where each role lands after logging in
 const HOME_TAB = { worker: 'entry', admin: 'completed' };

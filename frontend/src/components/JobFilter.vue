@@ -3,54 +3,54 @@
         <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
             <button type="button" class="btn btn-link p-0 text-decoration-none d-flex align-items-center gap-2" @click="open = !open">
                 <span class="chevron" :class="{ open }"></span>
-                Filter
-                <span class="badge rounded-pill text-bg-primary" v-if="activeCount">{{ activeCount }} active</span>
+                {{ $t('filter.title') }}
+                <span class="badge rounded-pill text-bg-primary" v-if="activeCount">{{ $t('filter.active', { n: activeCount }) }}</span>
             </button>
             <div class="d-flex align-items-center gap-3">
-                <div class="btn-group btn-group-sm" role="group" aria-label="Show results as">
+                <div class="btn-group btn-group-sm" role="group" :aria-label="$t('filter.showAs')">
                     <input type="radio" class="btn-check" id="modeGroup" value="group" v-model="filter.mode">
-                    <label class="btn btn-outline-secondary" for="modeGroup">Job groups</label>
+                    <label class="btn btn-outline-secondary" for="modeGroup">{{ $t('filter.groups') }}</label>
                     <input type="radio" class="btn-check" id="modeIndividual" value="individual" v-model="filter.mode">
-                    <label class="btn btn-outline-secondary" for="modeIndividual">Individual jobs</label>
+                    <label class="btn btn-outline-secondary" for="modeIndividual">{{ $t('filter.individual') }}</label>
                 </div>
-                <button type="button" class="btn btn-sm btn-outline-secondary" v-if="activeCount" @click="clear">Clear</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" v-if="activeCount" @click="clear">{{ $t('filter.clear') }}</button>
             </div>
         </div>
         <div class="card-body" v-if="open">
             <div class="row g-3">
                 <div class="col-md-12" v-if="workers.length">
-                    <label for="filterWorker" class="form-label">Worker</label>
+                    <label for="filterWorker" class="form-label">{{ $t('filter.worker') }}</label>
                     <select id="filterWorker" class="form-select" v-model="filter.workerId">
-                        <option value="">Every worker</option>
-                        <option v-for="w in workers" :key="w.id" :value="String(w.id)">{{ w.username }}{{ w.active ? '' : ' (removed)' }}</option>
+                        <option value="">{{ $t('filter.everyWorker') }}</option>
+                        <option v-for="w in workers" :key="w.id" :value="String(w.id)">{{ w.username }}{{ w.active ? '' : $t('filter.removedSuffix') }}</option>
                     </select>
                 </div>
                 <div class="col-md-8">
-                    <label for="filterName" class="form-label">Name</label>
-                    <input type="search" id="filterName" class="form-control" placeholder="Task name contains…" v-model="filter.name">
+                    <label for="filterName" class="form-label">{{ $t('filter.name') }}</label>
+                    <input type="search" id="filterName" class="form-control" :placeholder="$t('filter.namePlaceholder')" v-model="filter.name">
                 </div>
                 <div class="col-md-4">
-                    <label for="filterStatus" class="form-label">Status</label>
+                    <label for="filterStatus" class="form-label">{{ $t('filter.status') }}</label>
                     <select id="filterStatus" class="form-select" v-model="filter.status">
-                        <option value="all">Paid and unpaid</option>
-                        <option value="unpaid">Unpaid</option>
-                        <option value="paid">Paid</option>
+                        <option value="all">{{ $t('filter.statusAll') }}</option>
+                        <option value="unpaid">{{ $t('common.unpaid') }}</option>
+                        <option value="paid">{{ $t('common.paid') }}</option>
                     </select>
                 </div>
                 <div class="col-md-6">
-                    <label class="form-label" for="completedFrom">Completion date</label>
+                    <label class="form-label" for="completedFrom">{{ $t('filter.completionDate') }}</label>
                     <div class="input-group">
-                        <input type="date" id="completedFrom" class="form-control" aria-label="Completed from" v-model="filter.completedFrom">
-                        <span class="input-group-text">to</span>
-                        <input type="date" class="form-control" aria-label="Completed to" v-model="filter.completedTo">
+                        <input type="date" id="completedFrom" class="form-control" :aria-label="$t('filter.completedFrom')" v-model="filter.completedFrom">
+                        <span class="input-group-text">{{ $t('filter.to') }}</span>
+                        <input type="date" class="form-control" :aria-label="$t('filter.completedTo')" v-model="filter.completedTo">
                     </div>
                 </div>
                 <div class="col-md-6">
-                    <label class="form-label" for="paidFrom">Payment date</label>
+                    <label class="form-label" for="paidFrom">{{ $t('filter.paymentDate') }}</label>
                     <div class="input-group">
-                        <input type="date" id="paidFrom" class="form-control" aria-label="Paid from" v-model="filter.paidFrom">
-                        <span class="input-group-text">to</span>
-                        <input type="date" class="form-control" aria-label="Paid to" v-model="filter.paidTo">
+                        <input type="date" id="paidFrom" class="form-control" :aria-label="$t('filter.paidFrom')" v-model="filter.paidFrom">
+                        <span class="input-group-text">{{ $t('filter.to') }}</span>
+                        <input type="date" class="form-control" :aria-label="$t('filter.paidTo')" v-model="filter.paidTo">
                     </div>
                 </div>
             </div>

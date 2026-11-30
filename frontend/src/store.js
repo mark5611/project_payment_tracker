@@ -1,6 +1,7 @@
 // Shared state and helpers used by every tab
 import { ref } from 'vue';
 import { api, getToken, setToken, setUnauthorizedHandler } from './api.js';
+import { dateLocale, t } from './i18n.js';
 
 // Stored as ISO codes in the database, shown as symbols in the UI
 export const CURRENCIES = [
@@ -52,7 +53,7 @@ export function formatTotals(jobList) {
 }
 
 export function formatDateTime(iso) {
-    return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    return new Date(iso).toLocaleString(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 export function clearMessages() {
@@ -91,7 +92,7 @@ export function loadAll() {
         else {
             [quickPrices.value, savedDetails.value] = extra;
         }
-    }, 'Sorry, the saved data could not be loaded. Please try again.');
+    }, t('errors.load'));
 }
 
 // ---------- Sign-in ----------
@@ -132,7 +133,7 @@ export async function restoreLogin() {
     catch (e) {
         if (e.status !== 401) {
             console.error(e);
-            error.value = 'Sorry, the server could not be reached. Please try again.';
+            error.value = t('errors.server');
         }
     }
     finally {

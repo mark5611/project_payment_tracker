@@ -4,21 +4,21 @@
 
         <ul class="nav nav-tabs mb-4">
             <li class="nav-item">
-                <button type="button" class="nav-link" :class="{ active: mode === 'login' }" @click="switchMode('login')">Log in</button>
+                <button type="button" class="nav-link" :class="{ active: mode === 'login' }" @click="switchMode('login')">{{ $t('login.logIn') }}</button>
             </li>
             <li class="nav-item">
-                <button type="button" class="nav-link" :class="{ active: mode === 'register' }" @click="switchMode('register')">Create company</button>
+                <button type="button" class="nav-link" :class="{ active: mode === 'register' }" @click="switchMode('register')">{{ $t('login.createCompany') }}</button>
             </li>
         </ul>
 
         <div class="alert alert-danger" role="alert" v-if="serverError">{{ serverError }}</div>
         <p class="text-body-secondary" v-if="mode === 'register'">
-            Creates a new company with you as its admin. You can add workers afterwards.
+            {{ $t('login.createHint') }}
         </p>
 
         <form novalidate @submit.prevent="submit">
             <div class="mb-3">
-                <label for="companyName" class="form-label">Company Name <span class="text-danger">*</span></label>
+                <label for="companyName" class="form-label">{{ $t('login.companyName') }} <span class="text-danger">*</span></label>
                 <input
                     type="text"
                     id="companyName"
@@ -34,7 +34,7 @@
             </div>
 
             <div class="mb-3">
-                <label for="username" class="form-label">Username <span class="text-danger">*</span></label>
+                <label for="username" class="form-label">{{ $t('common.username') }} <span class="text-danger">*</span></label>
                 <input
                     type="text"
                     id="username"
@@ -50,7 +50,7 @@
             </div>
 
             <div class="mb-3" v-if="mode === 'register'">
-                <label for="email" class="form-label">Email</label>
+                <label for="email" class="form-label">{{ $t('common.email') }}</label>
                 <input
                     type="email"
                     id="email"
@@ -67,7 +67,7 @@
 
             <button type="submit" class="btn btn-primary btn-lg" :disabled="busy">
                 <span class="spinner-border spinner-border-sm me-2" v-if="busy"></span>
-                {{ mode === 'login' ? 'Log in' : 'Create company' }}
+                {{ mode === 'login' ? $t('login.logIn') : $t('login.createCompany') }}
             </button>
         </form>
     </div>
@@ -75,9 +75,8 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue';
+import { t } from '../i18n.js';
 import { login, registerCompany } from '../store.js';
-
-const REQUIRED = 'This field is required';
 
 const mode = ref('login'); // 'login' or 'register'
 const companyName = ref('');
@@ -91,15 +90,18 @@ const serverError = ref('');
 const serverFieldErrors = ref({});
 
 const fieldErrors = computed(() => {
-    const errors = { ...serverFieldErrors.value };
+    const errors = {};
+    for (const [field, key] of Object.entries(serverFieldErrors.value)) {
+        errors[field] = t(key);
+    }
     if (companyName.value.trim() === '') {
-        errors.companyName = REQUIRED;
+        errors.companyName = t('common.required');
     }
     if (username.value.trim() === '') {
-        errors.username = REQUIRED;
+        errors.username = t('common.required');
     }
     if (mode.value === 'register' && email.value.trim() !== '' && !/^[^\s@]+@[^\s@]+$/.test(email.value.trim())) {
-        errors.email = 'Enter a valid email address, or leave it empty';
+        errors.email = t('common.invalidEmail');
     }
     return errors;
 });
@@ -141,17 +143,17 @@ async function submit() {
     }
     catch (e) {
         if (e.status === 401) {
-            serverError.value = 'No user with this username in that company. Check both names and try again.';
+            serverError.value = t('login.notFound');
         }
         else if (e.status === 403) {
-            serverError.value = 'This user has been removed by the company admin.';
+            serverError.value = t('login.removed');
         }
         else if (e.status === 409) {
-            serverFieldErrors.value = { companyName: 'A company with this name already exists' };
+            serverFieldErrors.value = { companyName: 'login.companyTaken' };
         }
         else {
             console.error(e);
-            serverError.value = 'Sorry, something went wrong. Please try again.';
+            serverError.value = t('login.failed');
         }
     }
     finally {

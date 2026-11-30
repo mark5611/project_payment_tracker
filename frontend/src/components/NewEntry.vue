@@ -1,7 +1,7 @@
 <template>
     <form novalidate @submit.prevent="saveJob">
         <div class="mb-3">
-            <label for="taskName" class="form-label">Task Name <span class="text-danger">*</span></label>
+            <label for="taskName" class="form-label">{{ $t('common.taskName') }} <span class="text-danger">*</span></label>
             <textarea
                 id="taskName"
                 class="form-control"
@@ -16,7 +16,7 @@
 
         <div class="row g-4 mb-3">
             <div class="col-md-6">
-                <label for="completionDate" class="form-label">Task Completion Date <span class="text-danger">*</span></label>
+                <label for="completionDate" class="form-label">{{ $t('entry.taskCompletionDate') }} <span class="text-danger">*</span></label>
                 <input
                     type="date"
                     id="completionDate"
@@ -29,7 +29,7 @@
                 </ul>
             </div>
             <div class="col-md-6">
-                <label for="quantity" class="form-label">Quantity <span class="text-danger">*</span></label>
+                <label for="quantity" class="form-label">{{ $t('common.quantity') }} <span class="text-danger">*</span></label>
                 <input
                     type="number"
                     id="quantity"
@@ -46,7 +46,7 @@
         </div>
 
         <div class="mb-3">
-            <label for="price" class="form-label">Price <span class="text-danger">*</span></label>
+            <label for="price" class="form-label">{{ $t('common.price') }} <span class="text-danger">*</span></label>
             <div class="input-group" :class="{ 'has-validation': showError('price') }">
                 <input
                     type="number"
@@ -62,7 +62,7 @@
                 <select id="currency" class="form-select flex-grow-0 w-auto" v-model="currency">
                     <option v-for="c in CURRENCIES" :key="c.code" :value="c.code">{{ c.label }}</option>
                 </select>
-                <button type="button" id="submitPrice" class="btn btn-outline-primary" @click="submitPrice">Set Price</button>
+                <button type="button" id="submitPrice" class="btn btn-outline-primary" @click="submitPrice">{{ $t('entry.setPrice') }}</button>
                 <ul class="invalid-feedback mb-0" v-if="showError('price')">
                     <li>{{ fieldErrors.price }}</li>
                 </ul>
@@ -76,15 +76,15 @@
                     @click="selectPrice(p)"
                 >
                     {{ formatPrice(p.amount, p.currency) }}
-                    <RemoveIcon label="Remove quick price" @click.stop="removeQuickPrice(p)" />
+                    <RemoveIcon :label="$t('entry.removeQuickPrice')" @click.stop="removeQuickPrice(p)" />
                 </button>
             </div>
         </div>
 
         <div class="mb-3">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                <span class="form-label mb-0">Custom Details</span>
-                <button type="button" class="btn btn-sm btn-outline-secondary" @click="addDetail()">+ Add detail</button>
+                <span class="form-label mb-0">{{ $t('common.customDetails') }}</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" @click="addDetail()">{{ $t('entry.addDetail') }}</button>
             </div>
 
             <div class="mb-2" v-for="(detail, i) in details" :key="detail.key">
@@ -93,22 +93,22 @@
                         type="text"
                         class="form-control detail-label"
                         :class="{ 'is-invalid': showDetailError(detail) }"
-                        placeholder="Label, e.g. Location"
+                        :placeholder="$t('entry.labelPlaceholder')"
                         maxlength="100"
-                        :aria-label="`Detail ${i + 1} label`"
+                        :aria-label="$t('entry.detailLabel', { n: i + 1 })"
                         v-model="detail.label"
                     >
                     <input
                         type="text"
                         class="form-control"
-                        placeholder="Value"
+                        :placeholder="$t('entry.valuePlaceholder')"
                         maxlength="1000"
-                        :aria-label="`Detail ${i + 1} value`"
+                        :aria-label="$t('entry.detailValue', { n: i + 1 })"
                         v-model="detail.value"
                     >
-                    <button type="button" class="btn btn-outline-secondary" title="Remove detail" aria-label="Remove detail" @click="removeDetail(detail)">×</button>
+                    <button type="button" class="btn btn-outline-secondary" :title="$t('entry.removeDetail')" :aria-label="$t('entry.removeDetail')" @click="removeDetail(detail)">×</button>
                     <ul class="invalid-feedback mb-0" v-if="showDetailError(detail)">
-                        <li>Add a label for this detail</li>
+                        <li>{{ $t('entry.needsLabel') }}</li>
                     </ul>
                 </div>
             </div>
@@ -116,7 +116,7 @@
             <div v-if="savedDetails.length">
                 <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none d-inline-flex align-items-center gap-2" @click="showSaved = !showSaved">
                     <span class="chevron" :class="{ open: showSaved }"></span>
-                    {{ showSaved ? 'Hide' : 'Show' }} saved details ({{ savedDetails.length }})
+                    {{ $t(showSaved ? 'entry.hideSaved' : 'entry.showSaved', { n: savedDetails.length }) }}
                 </button>
                 <div id="savedDetails" class="d-flex flex-wrap gap-2 mt-2" v-if="showSaved">
                     <button
@@ -129,25 +129,25 @@
                         @click="toggleSavedDetail(card)"
                     >
                         <span><strong>{{ card.label }}:</strong> {{ card.value || '—' }}</span>
-                        <RemoveIcon label="Delete saved detail" @click.stop="deleteSavedDetail(card)" />
+                        <RemoveIcon :label="$t('entry.deleteSavedDetail')" @click.stop="deleteSavedDetail(card)" />
                     </button>
                 </div>
             </div>
         </div>
 
         <section id="summary" class="card my-4">
-            <div class="card-header">Summary</div>
+            <div class="card-header">{{ $t('entry.summary') }}</div>
             <div class="card-body">
                 <dl class="row mb-0">
-                    <dt class="col-sm-4 fw-normal text-body-secondary">Task Name</dt>
+                    <dt class="col-sm-4 fw-normal text-body-secondary">{{ $t('common.taskName') }}</dt>
                     <dd class="col-sm-8">{{ taskName.trim() || '—' }}</dd>
-                    <dt class="col-sm-4 fw-normal text-body-secondary">Completion Date</dt>
+                    <dt class="col-sm-4 fw-normal text-body-secondary">{{ $t('common.completionDate') }}</dt>
                     <dd class="col-sm-8">{{ completionDate || '—' }}</dd>
-                    <dt class="col-sm-4 fw-normal text-body-secondary">Price</dt>
+                    <dt class="col-sm-4 fw-normal text-body-secondary">{{ $t('common.price') }}</dt>
                     <dd class="col-sm-8">{{ setPrice ? formatPrice(setPrice.amount, setPrice.currency) : '—' }}</dd>
-                    <dt class="col-sm-4 fw-normal text-body-secondary">Quantity</dt>
+                    <dt class="col-sm-4 fw-normal text-body-secondary">{{ $t('common.quantity') }}</dt>
                     <dd class="col-sm-8">{{ quantity || '—' }}</dd>
-                    <dt class="col-sm-4 fw-normal text-body-secondary">Total</dt>
+                    <dt class="col-sm-4 fw-normal text-body-secondary">{{ $t('common.total') }}</dt>
                     <dd class="col-sm-8 fw-bold" :class="{ 'mb-0': !filledDetails.length }">{{ total }}</dd>
                     <template v-for="(detail, i) in filledDetails" :key="i">
                         <dt class="col-sm-4 fw-normal text-body-secondary">{{ detail.label }}</dt>
@@ -159,7 +159,7 @@
 
         <button type="submit" id="saveJob" class="btn btn-primary btn-lg" :disabled="saving">
             <span class="spinner-border spinner-border-sm me-2" v-if="saving"></span>
-            {{ saving ? 'Saving…' : 'Save Entry' }}
+            {{ saving ? $t('entry.saving') : $t('entry.save') }}
         </button>
     </form>
 </template>
@@ -167,6 +167,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { api } from '../api.js';
+import { t } from '../i18n.js';
 import RemoveIcon from './RemoveIcon.vue';
 import {
     CURRENCIES,
@@ -181,7 +182,6 @@ import {
 } from '../store.js';
 
 const SYMBOL_TO_CODE = { 'Ft': 'HUF', '€': 'EUR', '$': 'USD' };
-const REQUIRED = 'This field is required';
 
 const taskName = ref('');
 const completionDate = ref(todayString());
@@ -279,7 +279,7 @@ function deleteSavedDetail(card) {
                 d.sourceId = null; // keep it on the entry, it just isn't linked to a card any more
             }
         }
-    }, 'Sorry, the saved detail could not be deleted. Please try again.');
+    }, t('entry.errDeleteDetail'));
 }
 
 // Every detail used on a saved entry becomes a reusable card (the server skips duplicates)
@@ -295,19 +295,19 @@ async function saveDetailCards(used) {
 const fieldErrors = computed(() => {
     const errors = {};
     if (taskName.value.trim() === '') {
-        errors.taskName = REQUIRED;
+        errors.taskName = t('common.required');
     }
     if (completionDate.value === '') {
-        errors.completionDate = REQUIRED;
+        errors.completionDate = t('common.required');
     }
     if (setPrice.value === null) {
-        errors.price = 'Enter a price and click Set Price, or pick a saved price';
+        errors.price = t('entry.priceMissing');
     }
     if (!(qty.value > 0)) {
-        errors.quantity = 'Quantity must be at least 1';
+        errors.quantity = t('entry.quantityMin');
     }
     if (details.value.some(d => d.label.trim() === '' && d.value.trim() !== '')) {
-        errors.details = 'Add a label for this detail';
+        errors.details = t('entry.needsLabel');
     }
     return errors;
 });
@@ -329,7 +329,7 @@ function submitPrice() {
         if (!quickPrices.value.some(p => p.id === saved.id)) {
             quickPrices.value.push(saved);
         }
-    }, 'Sorry, the price could not be saved as a quick price. Please try again.');
+    }, t('entry.errQuickPrice'));
 }
 
 function selectPrice(p) {
@@ -342,7 +342,7 @@ function removeQuickPrice(p) {
     run(async () => {
         await api.deleteQuickPrice(p.id);
         quickPrices.value = quickPrices.value.filter(q => q.id !== p.id);
-    }, 'Sorry, the quick price could not be removed. Please try again.');
+    }, t('entry.errRemoveQuickPrice'));
 }
 
 function saveJob() {
@@ -362,7 +362,7 @@ function saveJob() {
             details: filledDetails.value,
         });
         jobs.value.unshift(job);
-        successMessage.value = `"${job.task_name}" was saved.`;
+        successMessage.value = t('entry.saved', { name: job.task_name });
         try {
             await saveDetailCards(job.details);
         }
@@ -378,7 +378,7 @@ function saveJob() {
         quantity.value = 1;
         details.value = [];
         submitted.value = false;
-    }, 'Sorry, there was an error saving the entry. Please try again.').finally(() => {
+    }, t('entry.errSave')).finally(() => {
         saving.value = false;
     });
 }
