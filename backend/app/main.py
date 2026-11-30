@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -8,6 +9,8 @@ from .models import (
     Job,
     JobCreate,
     JobRead,
+    Payment,
+    PaymentRead,
     QuickPrice,
     QuickPriceCreate,
     QuickPriceRead,
@@ -44,6 +47,8 @@ def delete_job(job_id: int, session: SessionDep):
     job = session.get(Job, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
+    if job.payment_id is not None:
+        raise HTTPException(status_code=409, detail="Paid jobs cannot be deleted")
     session.delete(job)
     session.commit()
 
@@ -78,4 +83,40 @@ def delete_quick_price(price_id: int, session: SessionDep):
     if price is None:
         raise HTTPException(status_code=404, detail="Quick price not found")
     session.delete(price)
+    session.commit()
+
+
+# ---------- Payments ----------
+
+@app.get("/api/payments", response_model=list[PaymentRead])
+def list_payments(session: SessionDep):
+    return session.exec(select(Payment).order_by(Payment.paid_at.desc(), Payment.id.desc())).all()
+
+
+@app.post("/api/payments", response_model=PaymentRead, status_code=201)
+def mark_unpaid_jobs_paid(session: SessionDep):
+    unpaid = session.exec(select(Job).where(Job.payment_id.is_(None))).all()
+    if not unpaid:
+        raise HTTPException(status_code=409, detail="There are no unpaid jobs")
+    payment = Payment(paid_at=datetime.now(UTC))
+    session.add(payment)
+    session.flush()  # gives payment an id
+    for job in unpaid:
+        job.payment_id = payment.id
+        session.add(job)
+    session.commit()
+    session.refresh(payment)
+    return payment
+
+
+@app.delete("/api/payments/{payment_id}", status_code=204)
+def undo_payment(payment_id: int, session: SessionDep):
+    payment = session.get(Payment, payment_id)
+    if payment is None:
+        raise HTTPException(status_code=404, detail="Payment not found")
+    jobs = session.exec(select(Job).where(Job.payment_id == payment_id)).all()
+    for job in jobs:
+        job.payment_id = None
+        session.add(job)
+    session.delete(payment)
     session.commit()

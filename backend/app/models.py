@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 
@@ -23,6 +23,8 @@ class JobBase(SQLModel):
 
 class Job(JobBase, table=True):
     id: int | None = Field(default=None, primary_key=True)
+    # None = unpaid; set when the admin marks the job as paid
+    payment_id: int | None = Field(default=None, foreign_key="payment.id", index=True)
 
 
 class JobCreate(JobBase):
@@ -31,6 +33,7 @@ class JobCreate(JobBase):
 
 class JobRead(JobBase):
     id: int
+    payment_id: int | None
     total: Decimal  # calculated, not stored
 
 
@@ -51,3 +54,16 @@ class QuickPriceCreate(QuickPriceBase):
 
 class QuickPriceRead(QuickPriceBase):
     id: int
+
+
+# ---------- Payments ----------
+
+class Payment(SQLModel, table=True):
+    """One 'mark as paid' action, covering every job that was unpaid at that moment."""
+    id: int | None = Field(default=None, primary_key=True)
+    paid_at: datetime
+
+
+class PaymentRead(SQLModel):
+    id: int
+    paid_at: datetime

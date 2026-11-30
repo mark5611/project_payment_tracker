@@ -42,4 +42,13 @@ export const api = {
     deleteQuickPrice(id) {
         return request('DELETE', `/api/quick-prices/${id}`);
     },
+    listPayments() {
+        return request('GET', '/api/payments');
+    },
+    markAllPaid() {
+        return request('POST', '/api/payments');
+    },
+    undoPayment(id) {
+        return request('DELETE', `/api/payments/${id}`);
+    },
 };
