@@ -58,3 +58,23 @@ textarea, input{
     background: #c33;
     color: #fff;
 }
+#saveJob{
+    margin-top: 1rem;
+    width: 100%;
+    padding: 0.5rem;
+}
+.error{
+    color: #c33;
+}
+#jobs ul{
+    list-style: none;
+    padding: 0;
+}
+#jobs li{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid #eee;
+}
