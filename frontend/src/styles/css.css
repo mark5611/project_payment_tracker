@@ -50,3 +50,9 @@ main.container{
 .chevron.open{
     transform: rotate(45deg);
 }
+
+/* Jobs that match the Completed Jobs filter */
+.list-group-item.match{
+    background: var(--bs-primary-bg-subtle);
+    box-shadow: inset 3px 0 0 var(--bs-primary);
+}
