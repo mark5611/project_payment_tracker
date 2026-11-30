@@ -28,3 +28,31 @@
 main.container{
     max-width: 960px;
 }
+
+/* Collapsible paid batches on Completed Jobs */
+.batch-toggle{
+    border: 0;
+    border-radius: 0;
+}
+.batch-toggle:hover{
+    background: var(--bs-tertiary-bg);
+}
+.chevron{
+    display: inline-block;
+    width: 0.5em;
+    height: 0.5em;
+    margin: 0 0.35em 0 0.1em;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    transform: rotate(-45deg);
+    transition: transform 0.15s;
+}
+.chevron.open{
+    transform: rotate(45deg);
+}
+
+/* Jobs that match the Completed Jobs filter */
+.list-group-item.match{
+    background: var(--bs-primary-bg-subtle);
+    box-shadow: inset 3px 0 0 var(--bs-primary);
+}
