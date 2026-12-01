@@ -2,6 +2,7 @@
 
 const TOKEN_KEY = 'authToken';
 
+// Kept in memory too, in case localStorage is unavailable
 let token = readToken();
 let onUnauthorized = () => {};
 
@@ -14,7 +15,13 @@ function readToken() {
     }
 }
 
+// Read from localStorage each time: the token is rotated on every app load,
+// so another open tab may have replaced it since this tab started
 export function getToken() {
+    const stored = readToken();
+    if (stored !== null) {
+        token = stored;
+    }
     return token;
 }
 
@@ -47,6 +54,7 @@ export class ApiError extends Error {
 
 async function request(method, url, body) {
     const options = { method, headers: {} };
+    const token = getToken();
     if (token) {
         options.headers['Authorization'] = `Bearer ${token}`;
     }
@@ -86,6 +94,12 @@ export const api = {
     me() {
         return request('GET', '/api/auth/me');
     },
+    refresh() {
+        return request('POST', '/api/auth/refresh');
+    },
+    changePassword(data) {
+        return request('POST', '/api/auth/password', data);
+    },
     logout() {
         return request('POST', '/api/auth/logout');
     },
@@ -97,6 +111,9 @@ export const api = {
     },
     updateWorker(id, data) {
         return request('PATCH', `/api/workers/${id}`, data);
+    },
+    setWorkerPassword(id, password) {
+        return request('POST', `/api/workers/${id}/password`, { password });
     },
     removeWorker(id) {
         return request('POST', `/api/workers/${id}/remove`);

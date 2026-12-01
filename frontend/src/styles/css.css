@@ -87,12 +87,6 @@ main.container{
     stroke: #fff;
 }
 
-/* Save/Cancel line up with the inputs (below their labels) on wide screens */
-@media (min-width: 768px){
-    .edit-actions{
-        padding-top: 1.75rem;
-    }
-}
 
 /* Language + theme controls, outside the main work area */
 .preferences-bar{

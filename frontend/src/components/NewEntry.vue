@@ -7,6 +7,7 @@
                 class="form-control"
                 :class="{ 'is-invalid': showError('taskName') }"
                 rows="2"
+                :maxlength="MAX_TASK_NAME"
                 v-model="taskName"
             ></textarea>
             <ul class="invalid-feedback mb-0" v-if="showError('taskName')">
@@ -36,6 +37,7 @@
                     class="form-control"
                     :class="{ 'is-invalid': showError('quantity') }"
                     min="1"
+                    :max="MAX_QUANTITY"
                     step="1"
                     v-model="quantity"
                 >
@@ -84,8 +86,9 @@
         <div class="mb-3">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                 <span class="form-label mb-0">{{ $t('common.customDetails') }}</span>
-                <button type="button" class="btn btn-sm btn-outline-secondary" @click="addDetail()">{{ $t('entry.addDetail') }}</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="atDetailLimit" @click="addDetail()">{{ $t('entry.addDetail') }}</button>
             </div>
+            <div class="form-text mt-0 mb-2" v-if="atDetailLimit">{{ $t('entry.tooManyDetails', { max: MAX_DETAILS }) }}</div>
 
             <div class="mb-2" v-for="(detail, i) in details" :key="detail.key">
                 <div class="input-group" :class="{ 'has-validation': showDetailError(detail) }">
@@ -171,6 +174,7 @@ import { t } from '../i18n.js';
 import RemoveIcon from './RemoveIcon.vue';
 import {
     CURRENCIES,
+    formatAmount,
     formatPrice,
     jobs,
     loadSetting,
@@ -191,6 +195,11 @@ const quantity = ref(1);
 const setPrice = ref(null); // { amount, currency }
 
 // Custom details on this entry: { key, label, value, sourceId } (sourceId = the saved card it came from)
+// Input limits, kept in step with the backend (models.py)
+const MAX_TASK_NAME = 200;
+const MAX_QUANTITY = 1000000;
+const MAX_DETAILS = 20;
+
 const details = ref([]);
 let nextDetailKey = 1;
 const showSaved = ref(loadSetting('showSavedDetails', true));
@@ -247,7 +256,15 @@ function showDetailError(detail) {
     return submitted.value && detail.label.trim() === '' && detail.value.trim() !== '';
 }
 
+// The server accepts at most MAX_DETAILS per job
+const atDetailLimit = computed(() => {
+    return details.value.length >= MAX_DETAILS;
+});
+
 function addDetail(label = '', value = '', sourceId = null) {
+    if (atDetailLimit.value) {
+        return;
+    }
     details.value.push({ key: nextDetailKey++, label, value, sourceId });
 }
 
@@ -306,9 +323,13 @@ const fieldErrors = computed(() => {
     if (!(qty.value > 0)) {
         errors.quantity = t('entry.quantityMin');
     }
+    else if (qty.value > MAX_QUANTITY) {
+        errors.quantity = t('entry.quantityMax', { max: formatAmount(MAX_QUANTITY) });
+    }
     if (details.value.some(d => d.label.trim() === '' && d.value.trim() !== '')) {
         errors.details = t('entry.needsLabel');
     }
+
     return errors;
 });
 

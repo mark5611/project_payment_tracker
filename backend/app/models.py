@@ -4,6 +4,14 @@ from enum import Enum
 
 from sqlmodel import Field, SQLModel, UniqueConstraint
 
+from .passwords import MAX_LENGTH as PASSWORD_MAX, MIN_LENGTH as PASSWORD_MIN
+
+
+# Input limits, kept in step with the frontend (NewEntry.vue)
+MAX_TASK_NAME = 200
+MAX_QUANTITY = 1_000_000
+MAX_DETAILS = 20
+
 
 class Currency(str, Enum):
     HUF = "HUF"
@@ -38,30 +46,52 @@ class User(SQLModel, table=True):
     role: Role = Field(max_length=10)
     # False = removed by the admin: can't log in, but their jobs and payments are kept
     active: bool = Field(default=True, sa_column_kwargs={"server_default": "1"})
+    # scrypt hash (see passwords.py); None = an account from before passwords, which sets one at its next login
+    password_hash: str | None = None
     created_at: datetime
 
 
 class AuthToken(SQLModel, table=True):
-    """A sign-in. Tokens never expire; logging out deletes the token."""
-    token: str = Field(primary_key=True)
+    """A sign-in. Only a SHA-256 hash of the token is stored, so a copy of the database can't be used to log in.
+
+    Tokens don't expire, but each app load swaps the token for a new one (rotation). The old one is kept
+    as "replaced" so that using it again later can be spotted as a stolen copy.
+    """
+    token_hash: str = Field(primary_key=True)
     user_id: int = Field(foreign_key="user.id", index=True)
     created_at: datetime
+    # Set when this token was swapped for a new one; None = the current token
+    replaced_at: datetime | None = None
 
 
 class CompanyCreate(SQLModel):
     company_name: str = Field(min_length=1, max_length=100)
     username: str = Field(min_length=1, max_length=50)
     email: str | None = Field(default=None, max_length=254)
+    password: str = Field(min_length=PASSWORD_MIN, max_length=PASSWORD_MAX)
 
 
 class LoginIn(SQLModel):
     company_name: str = Field(min_length=1, max_length=100)
     username: str = Field(min_length=1, max_length=50)
+    password: str = Field(min_length=1, max_length=PASSWORD_MAX)
 
 
 class WorkerCreate(SQLModel):
     username: str = Field(min_length=1, max_length=50)
     email: str | None = Field(default=None, max_length=254)
+    password: str = Field(min_length=PASSWORD_MIN, max_length=PASSWORD_MAX)
+
+
+class PasswordSet(SQLModel):
+    """An admin setting a worker's password."""
+    password: str = Field(min_length=PASSWORD_MIN, max_length=PASSWORD_MAX)
+
+
+class PasswordChange(SQLModel):
+    """A user changing their own password. current_password is only needed if they already have one."""
+    current_password: str | None = Field(default=None, max_length=PASSWORD_MAX)
+    new_password: str = Field(min_length=PASSWORD_MIN, max_length=PASSWORD_MAX)
 
 
 class WorkerUpdate(SQLModel):
@@ -75,6 +105,7 @@ class UserRead(SQLModel):
     email: str | None
     role: Role
     active: bool
+    has_password: bool
 
 
 class Me(UserRead):
@@ -90,11 +121,11 @@ class LoginResult(SQLModel):
 # ---------- Jobs ----------
 
 class JobBase(SQLModel):
-    task_name: str = Field(min_length=1)
+    task_name: str = Field(min_length=1, max_length=MAX_TASK_NAME)
     completion_date: date
     unit_price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     currency: Currency = Field(max_length=3)
-    quantity: int = Field(ge=1)
+    quantity: int = Field(ge=1, le=MAX_QUANTITY)
 
 
 class Job(JobBase, table=True):
@@ -111,7 +142,7 @@ class DetailIn(SQLModel):
 
 
 class JobCreate(JobBase):
-    details: list[DetailIn] = []
+    details: list[DetailIn] = Field(default=[], max_length=MAX_DETAILS)
 
 
 class JobRead(JobBase):

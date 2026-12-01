@@ -1,23 +1,29 @@
-from typing import Annotated
-
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from sqlmodel import Session, col, select
 
 from .auth import (
     AdminUser,
+    CurrentToken,
     CurrentUser,
     SessionDep,
     WorkerUser,
     clean_email,
     clean_name,
     find_company,
+    end_all_sign_ins,
+    end_other_sign_ins,
     issue_token,
+    limit_login,
+    limit_password_change,
+    limit_register,
     name_key,
     now,
+    rotate_token,
     to_me,
+    to_user_read,
 )
+from .passwords import DUMMY_HASH, MIN_LENGTH as PASSWORD_MIN, hash_password, verify_password
 from .models import (
-    AuthToken,
     Company,
     CompanyCreate,
     DetailIn,
@@ -27,6 +33,8 @@ from .models import (
     JobRead,
     LoginIn,
     LoginResult,
+    PasswordChange,
+    PasswordSet,
     Me,
     Payment,
     PaymentCreate,
@@ -90,7 +98,7 @@ def details_by_job(session: Session, job_ids: list[int]) -> dict[int, list[JobDe
 
 # ---------- Sign-in ----------
 
-@app.post("/api/auth/register", response_model=LoginResult, status_code=201)
+@app.post("/api/auth/register", response_model=LoginResult, status_code=201, dependencies=[Depends(limit_register)])
 def register_company(data: CompanyCreate, session: SessionDep):
     """Creates a company and its admin, and logs the admin in."""
     company_name = clean_name(data.company_name)
@@ -109,6 +117,7 @@ def register_company(data: CompanyCreate, session: SessionDep):
         username_key=name_key(username),
         email=clean_email(data.email),
         role=Role.ADMIN,
+        password_hash=hash_password(data.password),
         created_at=now(),
     )
     session.add(admin)
@@ -118,21 +127,46 @@ def register_company(data: CompanyCreate, session: SessionDep):
     return LoginResult(token=token, user=to_me(admin, company))
 
 
-@app.post("/api/auth/login", response_model=LoginResult)
+@app.post("/api/auth/login", response_model=LoginResult, dependencies=[Depends(limit_login)])
 def login(data: LoginIn, session: SessionDep):
+    """One error for a wrong company, username or password, so the answer doesn't reveal which accounts exist."""
     company = find_company(session, data.company_name)
     user = None
     if company is not None:
         user = session.exec(
             select(User).where(User.company_id == company.id, User.username_key == name_key(data.username))
         ).first()
-    if user is None:
-        raise HTTPException(status_code=401, detail="No user with this username in that company")
+
+    if user is not None and user.password_hash is None:
+        # An account from before passwords: the password given now becomes its password
+        if len(data.password) < PASSWORD_MIN:
+            raise HTTPException(status_code=400, detail="new_password_too_short")
+        user.password_hash = hash_password(data.password)
+        session.add(user)
+    elif not verify_password(data.password, user.password_hash if user is not None else DUMMY_HASH) or user is None:
+        raise HTTPException(status_code=401, detail="Wrong company name, username or password")
+
     if not user.active:
+        session.rollback()
         raise HTTPException(status_code=403, detail="This user has been removed by the company admin")
     token = issue_token(session, user)
     session.commit()
     return LoginResult(token=token, user=to_me(user, company))
+
+
+@app.post("/api/auth/password", response_model=LoginResult, dependencies=[Depends(limit_password_change)])
+def change_password(data: PasswordChange, user: CurrentUser, token: CurrentToken, session: SessionDep):
+    """Sets or changes your own password. Your other sign-ins (other devices) are ended; this one gets a new token."""
+    if user.password_hash is not None:
+        if not data.current_password or not verify_password(data.current_password, user.password_hash):
+            raise HTTPException(status_code=403, detail="wrong_current_password")
+    user.password_hash = hash_password(data.new_password)
+    session.add(user)
+    end_other_sign_ins(session, user.id, keep=token)
+    new_token = rotate_token(session, token)
+    session.delete(token)
+    session.commit()
+    return LoginResult(token=new_token, user=to_me(user, session.get(Company, user.company_id)))
 
 
 @app.get("/api/auth/me", response_model=Me)
@@ -140,23 +174,30 @@ def me(user: CurrentUser, session: SessionDep):
     return to_me(user, session.get(Company, user.company_id))
 
 
+@app.post("/api/auth/refresh", response_model=LoginResult)
+def refresh(user: CurrentUser, token: CurrentToken, session: SessionDep):
+    """Called on every app load: swaps the token for a new one, so a copied token stops working."""
+    new_token = rotate_token(session, token)
+    session.commit()
+    return LoginResult(token=new_token, user=to_me(user, session.get(Company, user.company_id)))
+
+
 @app.post("/api/auth/logout", status_code=204)
-def logout(user: CurrentUser, session: SessionDep, authorization: Annotated[str | None, Header()] = None):
-    token = session.get(AuthToken, authorization.removeprefix("Bearer ").strip())
-    if token is not None:
-        session.delete(token)
-        session.commit()
+def logout(user: CurrentUser, token: CurrentToken, session: SessionDep):
+    session.delete(token)
+    session.commit()
 
 
 # ---------- Workers (admin) ----------
 
 @app.get("/api/workers", response_model=list[UserRead])
 def list_workers(admin: AdminUser, session: SessionDep):
-    return session.exec(
+    workers = session.exec(
         select(User)
         .where(User.company_id == admin.company_id, User.role == Role.WORKER)
         .order_by(User.username_key)
     ).all()
+    return [to_user_read(worker) for worker in workers]
 
 
 @app.post("/api/workers", response_model=UserRead, status_code=201)
@@ -172,12 +213,13 @@ def create_worker(data: WorkerCreate, admin: AdminUser, session: SessionDep):
         username_key=name_key(username),
         email=clean_email(data.email),
         role=Role.WORKER,
+        password_hash=hash_password(data.password),
         created_at=now(),
     )
     session.add(worker)
     session.commit()
     session.refresh(worker)
-    return worker
+    return to_user_read(worker)
 
 
 @app.patch("/api/workers/{worker_id}", response_model=UserRead)
@@ -195,7 +237,19 @@ def update_worker(worker_id: int, data: WorkerUpdate, admin: AdminUser, session:
     session.add(worker)
     session.commit()
     session.refresh(worker)
-    return worker
+    return to_user_read(worker)
+
+
+@app.post("/api/workers/{worker_id}/password", response_model=UserRead)
+def set_worker_password(worker_id: int, data: PasswordSet, admin: AdminUser, session: SessionDep):
+    """Sets a new password for a worker (e.g. they forgot it). They are logged out everywhere."""
+    worker = get_company_worker(session, admin, worker_id)
+    worker.password_hash = hash_password(data.password)
+    session.add(worker)
+    end_all_sign_ins(session, worker.id)
+    session.commit()
+    session.refresh(worker)
+    return to_user_read(worker)
 
 
 @app.post("/api/workers/{worker_id}/remove", response_model=UserRead)
@@ -204,11 +258,10 @@ def remove_worker(worker_id: int, admin: AdminUser, session: SessionDep):
     worker = get_company_worker(session, admin, worker_id)
     worker.active = False
     session.add(worker)
-    for token in session.exec(select(AuthToken).where(AuthToken.user_id == worker.id)).all():
-        session.delete(token)
+    end_all_sign_ins(session, worker.id)
     session.commit()
     session.refresh(worker)
-    return worker
+    return to_user_read(worker)
 
 
 @app.post("/api/workers/{worker_id}/restore", response_model=UserRead)
@@ -218,7 +271,7 @@ def restore_worker(worker_id: int, admin: AdminUser, session: SessionDep):
     session.add(worker)
     session.commit()
     session.refresh(worker)
-    return worker
+    return to_user_read(worker)
 
 
 # ---------- Jobs ----------

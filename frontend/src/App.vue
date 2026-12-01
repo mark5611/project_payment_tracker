@@ -31,16 +31,24 @@
                             {{ currentUser.company_name }} · {{ isAdmin ? $t('app.admin') : $t('app.worker') }}
                         </small>
                     </div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="showPassword = true">{{ currentUser.has_password ? $t('password.change') : $t('password.set') }}</button>
                     <button type="button" class="btn btn-sm btn-outline-secondary" @click="logout">{{ $t('app.logOut') }}</button>
                 </div>
             </div>
 
+            <!-- Accounts from before passwords -->
+            <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2" role="alert" v-if="!currentUser.has_password">
+                <span>{{ $t('password.missing') }}</span>
+                <button type="button" class="btn btn-sm btn-warning" @click="showPassword = true">{{ $t('password.set') }}</button>
+            </div>
             <div class="alert alert-danger" role="alert" v-if="error">{{ error }}</div>
             <div class="alert alert-success" role="alert" v-if="successMessage">{{ successMessage }}</div>
 
             <NewEntry v-if="activeTab === 'entry'" />
             <WorkersTab v-else-if="activeTab === 'workers'" />
             <CompletedJobs v-else :is-admin="isAdmin" />
+
+            <PasswordModal v-if="showPassword" @close="showPassword = false" />
         </template>
     </main>
 </template>
@@ -50,6 +58,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import CompletedJobs from './components/CompletedJobs.vue';
 import LoginPage from './components/LoginPage.vue';
 import NewEntry from './components/NewEntry.vue';
+import PasswordModal from './components/PasswordModal.vue';
 import PreferencesBar from './components/PreferencesBar.vue';
 import WorkersTab from './components/WorkersTab.vue';
 import {
@@ -72,6 +81,7 @@ const TABS = [
 const HOME_TAB = { worker: 'entry', admin: 'completed' };
 
 const activeTab = ref('entry');
+const showPassword = ref(false);
 
 const isAdmin = computed(() => {
     return currentUser.value?.role === 'admin';
@@ -88,6 +98,7 @@ const unpaidCount = computed(() => {
 
 // Each login starts on that role's home tab
 watch(() => currentUser.value?.id, () => {
+    showPassword.value = false;
     if (currentUser.value) {
         activeTab.value = HOME_TAB[currentUser.value.role];
     }

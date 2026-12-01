@@ -126,7 +126,10 @@ export async function restoreLogin() {
     checkingLogin.value = true;
     try {
         if (getToken()) {
-            currentUser.value = await api.me();
+            // Swap the saved token for a new one, so an old copy of it stops working
+            const result = await api.refresh();
+            setToken(result.token);
+            currentUser.value = result.user;
             loadAll();
         }
     }
@@ -141,12 +144,23 @@ export async function restoreLogin() {
     }
 }
 
-export async function login(companyName, username) {
-    signedIn(await api.login({ company_name: companyName, username }));
+// Passwords: at least this long (the server checks the same)
+export const PASSWORD_MIN = 8;
+export const PASSWORD_MAX = 128;
+
+export async function login(companyName, username, password) {
+    signedIn(await api.login({ company_name: companyName, username, password }));
 }
 
-export async function registerCompany(companyName, username, email) {
-    signedIn(await api.register({ company_name: companyName, username, email: email || null }));
+export async function registerCompany(companyName, username, email, password) {
+    signedIn(await api.register({ company_name: companyName, username, email: email || null, password }));
+}
+
+// Sets or changes your own password. Other devices are logged out; this one gets a new token.
+export async function changePassword(currentPassword, newPassword) {
+    const result = await api.changePassword({ current_password: currentPassword || null, new_password: newPassword });
+    setToken(result.token);
+    currentUser.value = result.user;
 }
 
 export async function logout() {

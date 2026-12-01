@@ -1,17 +1,25 @@
-"""Sign-in without passwords: a company name + username pair identifies a user.
+"""Sign-in with company name + username + password (passwords are hashed, see passwords.py).
 
-Known limitation (agreed for now): anyone who knows a company name and a username can log in.
-The token returned at login never expires; logging out deletes it.
+Tokens:
+- Only a SHA-256 hash is stored in the database.
+- They don't expire, but the app swaps its token for a new one on every load (POST /api/auth/refresh).
+- A replaced token keeps working for a short grace period (other open tabs, requests in flight).
+- A replaced token used after that is treated as stolen: every sign-in of that user is ended.
+- Logging out deletes the token.
 """
+import hashlib
 import secrets
-from datetime import UTC, datetime
+import threading
+import time
+from collections import defaultdict, deque
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import Depends, Header, HTTPException
-from sqlmodel import Session, select
+from fastapi import Depends, Header, HTTPException, Request
+from sqlmodel import Session, delete, select
 
 from .db import get_session
-from .models import AuthToken, Company, Me, Role, User
+from .models import AuthToken, Company, Me, Role, User, UserRead
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -37,10 +45,63 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
+# How long a replaced token still works
+REPLACED_GRACE = timedelta(seconds=60)
+# How long replaced tokens are remembered for spotting stolen copies
+REPLACED_KEPT_FOR = timedelta(days=180)
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 def issue_token(session: Session, user: User) -> str:
     token = secrets.token_urlsafe(32)
-    session.add(AuthToken(token=token, user_id=user.id, created_at=now()))
+    session.add(AuthToken(token_hash=hash_token(token), user_id=user.id, created_at=now()))
     return token
+
+
+def as_utc(value: datetime) -> datetime:
+    # SQLite gives datetimes back without a time zone; they were stored as UTC
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def end_all_sign_ins(session: Session, user_id: int) -> None:
+    session.exec(delete(AuthToken).where(AuthToken.user_id == user_id))
+
+
+def bearer_token(authorization: str | None) -> str | None:
+    if not authorization or not authorization.startswith("Bearer "):
+        return None
+    return authorization.removeprefix("Bearer ").strip() or None
+
+
+def find_token(session: Session, authorization: str | None) -> AuthToken:
+    """The stored sign-in for this request, or 401. Reuse of an old replaced token ends all the user's sign-ins."""
+    token = bearer_token(authorization)
+    row = session.get(AuthToken, hash_token(token)) if token else None
+    if row is None:
+        raise HTTPException(status_code=401, detail="Not logged in")
+    if row.replaced_at is not None and now() - as_utc(row.replaced_at) > REPLACED_GRACE:
+        # Someone is using a token that was already swapped: the token was copied
+        end_all_sign_ins(session, row.user_id)
+        session.commit()
+        raise HTTPException(status_code=401, detail="Not logged in")
+    return row
+
+
+def rotate_token(session: Session, row: AuthToken) -> str:
+    """Retires this token and returns a new one for the same user."""
+    if row.replaced_at is None:
+        row.replaced_at = now()
+        session.add(row)
+    # Forget replaced tokens old enough that nobody could still hold them unnoticed
+    session.exec(delete(AuthToken).where(
+        AuthToken.user_id == row.user_id,
+        AuthToken.replaced_at.is_not(None),
+        AuthToken.replaced_at < now() - REPLACED_KEPT_FOR,
+    ))
+    return issue_token(session, session.get(User, row.user_id))
 
 
 def to_me(user: User, company: Company) -> Me:
@@ -50,17 +111,35 @@ def to_me(user: User, company: Company) -> Me:
         email=user.email,
         role=user.role,
         active=user.active,
+        has_password=user.password_hash is not None,
         company_id=company.id,
         company_name=company.name,
     )
 
 
-def get_current_user(session: SessionDep, authorization: Annotated[str | None, Header()] = None) -> User:
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Not logged in")
-    token = session.get(AuthToken, authorization.removeprefix("Bearer ").strip())
-    if token is None:
-        raise HTTPException(status_code=401, detail="Not logged in")
+def to_user_read(user: User) -> UserRead:
+    return UserRead(
+        id=user.id,
+        username=user.username,
+        email=user.email,
+        role=user.role,
+        active=user.active,
+        has_password=user.password_hash is not None,
+    )
+
+
+def end_other_sign_ins(session: Session, user_id: int, keep: AuthToken) -> None:
+    session.exec(delete(AuthToken).where(AuthToken.user_id == user_id, AuthToken.token_hash != keep.token_hash))
+
+
+def get_current_token(session: SessionDep, authorization: Annotated[str | None, Header()] = None) -> AuthToken:
+    return find_token(session, authorization)
+
+
+CurrentToken = Annotated[AuthToken, Depends(get_current_token)]
+
+
+def get_current_user(session: SessionDep, token: CurrentToken) -> User:
     user = session.get(User, token.user_id)
     if user is None or not user.active:
         raise HTTPException(status_code=401, detail="Not logged in")
@@ -88,3 +167,53 @@ WorkerUser = Annotated[User, Depends(require_worker)]
 
 def find_company(session: Session, company_name: str) -> Company | None:
     return session.exec(select(Company).where(Company.name_key == name_key(company_name))).first()
+
+
+# ---------- Rate limiting for login and company creation ----------
+
+class RateLimiter:
+    """Allows `limit` requests per `window` seconds from one address. Kept in memory: resets on restart."""
+
+    def __init__(self, limit: int, window: float):
+        self.limit = limit
+        self.window = window
+        self.hits: dict[str, deque] = defaultdict(deque)
+        self.lock = threading.Lock()
+
+    def check(self, request: Request) -> None:
+        key = request.client.host if request.client else "unknown"
+        current = time.monotonic()
+        with self.lock:
+            hits = self.hits[key]
+            while hits and current - hits[0] > self.window:
+                hits.popleft()
+            if len(hits) >= self.limit:
+                retry_after = int(self.window - (current - hits[0])) + 1
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many attempts, please wait a minute",
+                    headers={"Retry-After": str(retry_after)},
+                )
+            hits.append(current)
+            # Drop addresses that have gone quiet so the table doesn't grow forever
+            if len(self.hits) > 10_000:
+                for other in [k for k, v in self.hits.items() if not v or current - v[-1] > self.window]:
+                    del self.hits[other]
+
+
+login_limiter = RateLimiter(limit=10, window=60)
+register_limiter = RateLimiter(limit=5, window=60)
+# Changing your password checks the current one, so it gets a limit too
+password_change_limiter = RateLimiter(limit=10, window=60)
+
+
+def limit_login(request: Request) -> None:
+    login_limiter.check(request)
+
+
+def limit_password_change(request: Request) -> None:
+    password_change_limiter.check(request)
+
+
+def limit_register(request: Request) -> None:
+    register_limiter.check(request)
