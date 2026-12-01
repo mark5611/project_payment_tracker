@@ -32,6 +32,22 @@
                             <li>{{ fieldErrors.email }}</li>
                         </ul>
                     </div>
+                    <div class="col-md-6">
+                        <label for="workerPassword" class="form-label">{{ $t('password.password') }} <span class="text-danger">*</span></label>
+                        <input
+                            type="password"
+                            id="workerPassword"
+                            class="form-control"
+                            :class="{ 'is-invalid': showError('password') }"
+                            autocomplete="new-password"
+                            :maxlength="PASSWORD_MAX"
+                            v-model="password"
+                        >
+                        <div class="form-text" v-if="!showError('password')">{{ $t('workers.passwordHint', { n: PASSWORD_MIN }) }}</div>
+                        <ul class="invalid-feedback mb-0" v-if="showError('password')">
+                            <li>{{ fieldErrors.password }}</li>
+                        </ul>
+                    </div>
                 </div>
                 <button type="submit" class="btn btn-primary mt-3" :disabled="busy">
                     <span class="spinner-border spinner-border-sm me-2" v-if="busy"></span>
@@ -51,7 +67,7 @@
             <li class="list-group-item" v-for="worker in activeWorkers" :key="worker.id">
                 <!-- Editing -->
                 <form class="row g-2 align-items-start" novalidate v-if="editingId === worker.id" @submit.prevent="saveEdit(worker)">
-                    <div class="col-md-5">
+                    <div class="col-md-4">
                         <label :for="`editName${worker.id}`" class="form-label small mb-1">{{ $t('common.username') }} <span class="text-danger">*</span></label>
                         <input
                             type="text"
@@ -65,7 +81,7 @@
                             <li>{{ editErrors.username }}</li>
                         </ul>
                     </div>
-                    <div class="col-md-5">
+                    <div class="col-md-4">
                         <label :for="`editEmail${worker.id}`" class="form-label small mb-1">{{ $t('common.email') }}</label>
                         <input
                             type="email"
@@ -79,7 +95,24 @@
                             <li>{{ editErrors.email }}</li>
                         </ul>
                     </div>
-                    <div class="col-md-2 d-flex gap-2 edit-actions">
+                    <div class="col-md-4">
+                        <label :for="`editPassword${worker.id}`" class="form-label small mb-1">{{ $t('workers.newPassword') }}</label>
+                        <input
+                            type="password"
+                            :id="`editPassword${worker.id}`"
+                            class="form-control"
+                            :class="{ 'is-invalid': showEditError('password') }"
+                            autocomplete="new-password"
+                            :maxlength="PASSWORD_MAX"
+                            :placeholder="$t('workers.keepPassword')"
+                            v-model="editPassword"
+                        >
+                        <ul class="invalid-feedback mb-0" v-if="showEditError('password')">
+                            <li>{{ editErrors.password }}</li>
+                        </ul>
+                        <div class="form-text" v-else-if="editPassword">{{ $t('workers.newPasswordHint') }}</div>
+                    </div>
+                    <div class="col-12 d-flex gap-2">
                         <button type="submit" class="btn btn-primary btn-sm" :disabled="busy">{{ $t('common.save') }}</button>
                         <button type="button" class="btn btn-outline-secondary btn-sm" :disabled="busy" @click="cancelEdit">{{ $t('common.cancel') }}</button>
                     </div>
@@ -92,6 +125,7 @@
                         <small class="text-body-secondary">{{ worker.email || $t('common.noEmail') }}</small>
                     </div>
                     <div class="d-flex flex-wrap align-items-center gap-2">
+                        <span class="badge text-bg-danger" v-if="!worker.has_password" :title="$t('workers.noPasswordHint')">{{ $t('workers.noPassword') }}</span>
                         <span class="badge text-bg-warning" v-if="unpaidOf(worker.id).length">
                             {{ $t('workers.unpaid', { n: unpaidOf(worker.id).length, total: formatTotals(unpaidOf(worker.id)) }) }}
                         </span>
@@ -135,13 +169,14 @@
 import { computed, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { t } from '../i18n.js';
-import { currentUser, formatTotals, jobs, run, successMessage, workers } from '../store.js';
+import { PASSWORD_MAX, PASSWORD_MIN, currentUser, formatTotals, jobs, run, successMessage, workers } from '../store.js';
 import ConfirmButton from './ConfirmButton.vue';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
 
 const username = ref('');
 const email = ref('');
+const password = ref('');
 const submitted = ref(false);
 const busy = ref(false);
 const takenName = ref(''); // username the server said is already used
@@ -157,6 +192,12 @@ const fieldErrors = computed(() => {
     }
     if (email.value.trim() !== '' && !EMAIL_PATTERN.test(email.value.trim())) {
         errors.email = t('common.invalidEmail');
+    }
+    if (password.value === '') {
+        errors.password = t('common.required');
+    }
+    else if (password.value.length < PASSWORD_MIN) {
+        errors.password = t('password.tooShort', { n: PASSWORD_MIN });
     }
     return errors;
 });
@@ -183,11 +224,12 @@ async function addWorker() {
     const name = username.value.trim();
     await run(async () => {
         try {
-            const worker = await api.createWorker({ username: name, email: email.value.trim() || null });
+            const worker = await api.createWorker({ username: name, email: email.value.trim() || null, password: password.value });
             workers.value = [...workers.value, worker].sort((a, b) => a.username.localeCompare(b.username));
             successMessage.value = t('workers.added', { name: worker.username });
             username.value = '';
             email.value = '';
+            password.value = '';
             submitted.value = false;
         }
         catch (e) {
@@ -230,6 +272,7 @@ function replaceWorker(updated) {
 const editingId = ref(null);
 const editName = ref('');
 const editEmail = ref('');
+const editPassword = ref(''); // empty = keep the current password
 const editSubmitted = ref(false);
 const editTakenName = ref('');
 
@@ -244,6 +287,9 @@ const editErrors = computed(() => {
     }
     if (editEmail.value.trim() !== '' && !EMAIL_PATTERN.test(editEmail.value.trim())) {
         errors.email = t('common.invalidEmail');
+    }
+    if (editPassword.value !== '' && editPassword.value.length < PASSWORD_MIN) {
+        errors.password = t('password.tooShort', { n: PASSWORD_MIN });
     }
     return errors;
 });
@@ -260,6 +306,7 @@ function startEdit(worker) {
     editingId.value = worker.id;
     editName.value = worker.username;
     editEmail.value = worker.email ?? '';
+    editPassword.value = '';
     editSubmitted.value = false;
     editTakenName.value = '';
     successMessage.value = '';
@@ -278,8 +325,12 @@ async function saveEdit(worker) {
     const name = editName.value.trim();
     await run(async () => {
         try {
-            const updated = await api.updateWorker(worker.id, { username: name, email: editEmail.value.trim() || null });
+            let updated = await api.updateWorker(worker.id, { username: name, email: editEmail.value.trim() || null });
+            if (editPassword.value !== '') {
+                updated = await api.setWorkerPassword(worker.id, editPassword.value);
+            }
             replaceWorker(updated);
+            editPassword.value = '';
             editingId.value = null;
             successMessage.value = t('workers.updated', { name: updated.username });
         }
