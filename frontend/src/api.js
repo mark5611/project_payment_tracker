@@ -100,6 +100,21 @@ export const api = {
     changePassword(data) {
         return request('POST', '/api/auth/password', data);
     },
+    updateAccount(data) {
+        return request('PATCH', '/api/account', data);
+    },
+    changeEmail(email) {
+        return request('POST', '/api/account/email', { email });
+    },
+    resendEmail() {
+        return request('POST', '/api/account/email/resend');
+    },
+    verifyEmail(token) {
+        return request('POST', '/api/account/verify-email', { token });
+    },
+    unsubscribe(token) {
+        return request('POST', '/api/unsubscribe', { token });
+    },
     logout() {
         return request('POST', '/api/auth/logout');
     },
@@ -151,8 +166,12 @@ export const api = {
     listPayments() {
         return request('GET', '/api/payments');
     },
-    markWorkerPaid(workerId) {
-        return request('POST', '/api/payments', { worker_id: workerId });
+    // expectedCount: how many unpaid jobs the admin saw; the server pays nothing if that's out of date
+    markWorkerPaid(workerId, expectedCount) {
+        return request('POST', '/api/payments', { worker_id: workerId, expected_count: expectedCount });
+    },
+    changes() {
+        return request('GET', '/api/changes');
     },
     undoPayment(id) {
         return request('DELETE', `/api/payments/${id}`);

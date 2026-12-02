@@ -19,7 +19,9 @@ from fastapi import Depends, Header, HTTPException, Request
 from sqlmodel import Session, delete, select
 
 from .db import get_session
-from .models import AuthToken, Company, Me, Role, User, UserRead
+from sqlalchemy.orm import object_session
+
+from .models import AuthToken, Company, EmailVerification, Me, Role, User, UserRead
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -104,6 +106,18 @@ def rotate_token(session: Session, row: AuthToken) -> str:
     return issue_token(session, session.get(User, row.user_id))
 
 
+def pending_email(user: User) -> str | None:
+    session = object_session(user)
+    if session is None:
+        return None
+    row = session.exec(
+        select(EmailVerification)
+        .where(EmailVerification.user_id == user.id, EmailVerification.expires_at > now())
+        .order_by(EmailVerification.expires_at.desc())
+    ).first()
+    return row.email if row is not None else None
+
+
 def to_me(user: User, company: Company) -> Me:
     return Me(
         id=user.id,
@@ -114,6 +128,11 @@ def to_me(user: User, company: Company) -> Me:
         has_password=user.password_hash is not None,
         company_id=company.id,
         company_name=company.name,
+        language=user.language,
+        notify=user.notify,
+        notify_style=user.notify_style,
+        digest_hour=user.digest_hour,
+        pending_email=pending_email(user),
     )
 
 
@@ -171,6 +190,21 @@ def find_company(session: Session, company_name: str) -> Company | None:
 
 # ---------- Rate limiting for login and company creation ----------
 
+LOCAL_ADDRESSES = {"127.0.0.1", "::1"}
+
+
+def client_ip(request: Request) -> str:
+    """The visitor's address. Behind Cloudflare Tunnel every request arrives from cloudflared on this machine,
+    so the real address is taken from Cloudflare's CF-Connecting-IP header. The header is trusted only on
+    requests from this machine: anyone else could just make it up."""
+    peer = request.client.host if request.client else "unknown"
+    if peer in LOCAL_ADDRESSES:
+        forwarded = request.headers.get("cf-connecting-ip", "").strip()
+        if forwarded:
+            return forwarded[:64]
+    return peer
+
+
 class RateLimiter:
     """Allows `limit` requests per `window` seconds from one address. Kept in memory: resets on restart."""
 
@@ -181,7 +215,9 @@ class RateLimiter:
         self.lock = threading.Lock()
 
     def check(self, request: Request) -> None:
-        key = request.client.host if request.client else "unknown"
+        self.check_key(client_ip(request))
+
+    def check_key(self, key: str) -> None:
         current = time.monotonic()
         with self.lock:
             hits = self.hits[key]
@@ -203,6 +239,10 @@ class RateLimiter:
 
 login_limiter = RateLimiter(limit=10, window=60)
 register_limiter = RateLimiter(limit=5, window=60)
+# Confirmation emails: per user, so nobody can use the app to flood an inbox
+email_limiter = RateLimiter(limit=5, window=3600)
+# Confirmation and unsubscribe links: per address, against guessing
+link_limiter = RateLimiter(limit=20, window=60)
 # Changing your password checks the current one, so it gets a limit too
 password_change_limiter = RateLimiter(limit=10, window=60)
 
@@ -217,3 +257,7 @@ def limit_password_change(request: Request) -> None:
 
 def limit_register(request: Request) -> None:
     register_limiter.check(request)
+
+
+def limit_links(request: Request) -> None:
+    link_limiter.check(request)

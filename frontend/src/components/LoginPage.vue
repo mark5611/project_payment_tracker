@@ -1,6 +1,6 @@
 <template>
     <div class="mx-auto" style="max-width: 480px;">
-        <h1 class="h3 mb-4 text-center">PaymentTracker</h1>
+        <h1 class="h3 mb-4 text-center">Settled</h1>
 
         <ul class="nav nav-tabs mb-4">
             <li class="nav-item">
@@ -80,6 +80,7 @@
                 <ul class="invalid-feedback mb-0" v-if="showError('email')">
                     <li>{{ fieldErrors.email }}</li>
                 </ul>
+                <div class="form-text" v-else>{{ $t('login.emailHint') }}</div>
             </div>
 
             <button type="submit" class="btn btn-primary btn-lg" :disabled="busy">

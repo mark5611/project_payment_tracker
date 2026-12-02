@@ -19,20 +19,6 @@
                         </ul>
                     </div>
                     <div class="col-md-6">
-                        <label for="workerEmail" class="form-label">{{ $t('common.email') }}</label>
-                        <input
-                            type="email"
-                            id="workerEmail"
-                            class="form-control"
-                            :class="{ 'is-invalid': showError('email') }"
-                            maxlength="254"
-                            v-model="email"
-                        >
-                        <ul class="invalid-feedback mb-0" v-if="showError('email')">
-                            <li>{{ fieldErrors.email }}</li>
-                        </ul>
-                    </div>
-                    <div class="col-md-6">
                         <label for="workerPassword" class="form-label">{{ $t('password.password') }} <span class="text-danger">*</span></label>
                         <input
                             type="password"
@@ -67,7 +53,7 @@
             <li class="list-group-item" v-for="worker in activeWorkers" :key="worker.id">
                 <!-- Editing -->
                 <form class="row g-2 align-items-start" novalidate v-if="editingId === worker.id" @submit.prevent="saveEdit(worker)">
-                    <div class="col-md-4">
+                    <div class="col-md-6">
                         <label :for="`editName${worker.id}`" class="form-label small mb-1">{{ $t('common.username') }} <span class="text-danger">*</span></label>
                         <input
                             type="text"
@@ -81,21 +67,7 @@
                             <li>{{ editErrors.username }}</li>
                         </ul>
                     </div>
-                    <div class="col-md-4">
-                        <label :for="`editEmail${worker.id}`" class="form-label small mb-1">{{ $t('common.email') }}</label>
-                        <input
-                            type="email"
-                            :id="`editEmail${worker.id}`"
-                            class="form-control"
-                            :class="{ 'is-invalid': showEditError('email') }"
-                            maxlength="254"
-                            v-model="editEmail"
-                        >
-                        <ul class="invalid-feedback mb-0" v-if="showEditError('email')">
-                            <li>{{ editErrors.email }}</li>
-                        </ul>
-                    </div>
-                    <div class="col-md-4">
+                    <div class="col-md-6">
                         <label :for="`editPassword${worker.id}`" class="form-label small mb-1">{{ $t('workers.newPassword') }}</label>
                         <input
                             type="password"
@@ -172,10 +144,7 @@ import { t } from '../i18n.js';
 import { PASSWORD_MAX, PASSWORD_MIN, currentUser, formatTotals, jobs, run, successMessage, workers } from '../store.js';
 import ConfirmButton from './ConfirmButton.vue';
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
-
 const username = ref('');
-const email = ref('');
 const password = ref('');
 const submitted = ref(false);
 const busy = ref(false);
@@ -189,9 +158,6 @@ const fieldErrors = computed(() => {
     }
     else if (takenName.value && name.toLowerCase() === takenName.value.toLowerCase()) {
         errors.username = t('common.usernameTaken');
-    }
-    if (email.value.trim() !== '' && !EMAIL_PATTERN.test(email.value.trim())) {
-        errors.email = t('common.invalidEmail');
     }
     if (password.value === '') {
         errors.password = t('common.required');
@@ -224,11 +190,10 @@ async function addWorker() {
     const name = username.value.trim();
     await run(async () => {
         try {
-            const worker = await api.createWorker({ username: name, email: email.value.trim() || null, password: password.value });
+            const worker = await api.createWorker({ username: name, password: password.value });
             workers.value = [...workers.value, worker].sort((a, b) => a.username.localeCompare(b.username));
             successMessage.value = t('workers.added', { name: worker.username });
             username.value = '';
-            email.value = '';
             password.value = '';
             submitted.value = false;
         }
@@ -271,7 +236,6 @@ function replaceWorker(updated) {
 
 const editingId = ref(null);
 const editName = ref('');
-const editEmail = ref('');
 const editPassword = ref(''); // empty = keep the current password
 const editSubmitted = ref(false);
 const editTakenName = ref('');
@@ -284,9 +248,6 @@ const editErrors = computed(() => {
     }
     else if (editTakenName.value && name.toLowerCase() === editTakenName.value.toLowerCase()) {
         errors.username = t('common.usernameTaken');
-    }
-    if (editEmail.value.trim() !== '' && !EMAIL_PATTERN.test(editEmail.value.trim())) {
-        errors.email = t('common.invalidEmail');
     }
     if (editPassword.value !== '' && editPassword.value.length < PASSWORD_MIN) {
         errors.password = t('password.tooShort', { n: PASSWORD_MIN });
@@ -305,7 +266,6 @@ function showEditError(field) {
 function startEdit(worker) {
     editingId.value = worker.id;
     editName.value = worker.username;
-    editEmail.value = worker.email ?? '';
     editPassword.value = '';
     editSubmitted.value = false;
     editTakenName.value = '';
@@ -325,7 +285,7 @@ async function saveEdit(worker) {
     const name = editName.value.trim();
     await run(async () => {
         try {
-            let updated = await api.updateWorker(worker.id, { username: name, email: editEmail.value.trim() || null });
+            let updated = await api.updateWorker(worker.id, { username: name });
             if (editPassword.value !== '') {
                 updated = await api.setWorkerPassword(worker.id, editPassword.value);
             }

@@ -1,5 +1,13 @@
-from fastapi import Depends, FastAPI, HTTPException
+import asyncio
+import contextlib
+import os
+from contextlib import asynccontextmanager
+
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from sqlmodel import Session, col, select
+
+from . import account, changes, emails, web
+from .settings import PRODUCTION
 
 from .auth import (
     AdminUser,
@@ -51,7 +59,29 @@ from .models import (
     WorkerUpdate,
 )
 
-app = FastAPI(title="PaymentTracker API")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Runs the background email sender while the server is up (EMAIL_SENDER=0 turns it off, e.g. for tests)."""
+    task = None
+    if os.environ.get("EMAIL_SENDER", "1") != "0":
+        task = asyncio.create_task(emails.run_forever())
+    yield
+    if task is not None:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
+# The API description pages (/docs, /redoc, /openapi.json) are only for development
+app = FastAPI(
+    title="Settled API",
+    lifespan=lifespan,
+    docs_url=None if PRODUCTION else "/docs",
+    redoc_url=None if PRODUCTION else "/redoc",
+    openapi_url=None if PRODUCTION else "/openapi.json",
+)
+app.include_router(account.router)
+web.add_security_headers(app)
 
 
 # ---------- Helpers ----------
@@ -99,8 +129,8 @@ def details_by_job(session: Session, job_ids: list[int]) -> dict[int, list[JobDe
 # ---------- Sign-in ----------
 
 @app.post("/api/auth/register", response_model=LoginResult, status_code=201, dependencies=[Depends(limit_register)])
-def register_company(data: CompanyCreate, session: SessionDep):
-    """Creates a company and its admin, and logs the admin in."""
+def register_company(data: CompanyCreate, session: SessionDep, background: BackgroundTasks):
+    """Creates a company and its admin, and logs the admin in. An email address gets a confirmation link."""
     company_name = clean_name(data.company_name)
     username = clean_name(data.username)
     if not company_name or not username:
@@ -115,13 +145,18 @@ def register_company(data: CompanyCreate, session: SessionDep):
         company_id=company.id,
         username=username,
         username_key=name_key(username),
-        email=clean_email(data.email),
         role=Role.ADMIN,
+        language=data.language,
         password_hash=hash_password(data.password),
         created_at=now(),
     )
     session.add(admin)
     session.flush()
+    email = clean_email(data.email)
+    if email is not None:
+        if not account.EMAIL_PATTERN.match(email):
+            raise HTTPException(status_code=422, detail="Invalid email address")
+        account.start_verification(session, admin, email, background)
     token = issue_token(session, admin)
     session.commit()
     return LoginResult(token=token, user=to_me(admin, company))
@@ -211,20 +246,20 @@ def create_worker(data: WorkerCreate, admin: AdminUser, session: SessionDep):
         company_id=admin.company_id,
         username=username,
         username_key=name_key(username),
-        email=clean_email(data.email),
         role=Role.WORKER,
         password_hash=hash_password(data.password),
         created_at=now(),
     )
     session.add(worker)
     session.commit()
+    changes.bump(admin.company_id)
     session.refresh(worker)
     return to_user_read(worker)
 
 
 @app.patch("/api/workers/{worker_id}", response_model=UserRead)
 def update_worker(worker_id: int, data: WorkerUpdate, admin: AdminUser, session: SessionDep):
-    """Renames a worker or changes their email. Their jobs show the new name."""
+    """Renames a worker. Their jobs show the new name. (Workers manage their own email address.)"""
     worker = get_company_worker(session, admin, worker_id)
     username = clean_name(data.username)
     if not username:
@@ -233,9 +268,9 @@ def update_worker(worker_id: int, data: WorkerUpdate, admin: AdminUser, session:
         raise HTTPException(status_code=409, detail="This username is already used in your company")
     worker.username = username
     worker.username_key = name_key(username)
-    worker.email = clean_email(data.email)
     session.add(worker)
     session.commit()
+    changes.bump(admin.company_id)
     session.refresh(worker)
     return to_user_read(worker)
 
@@ -248,6 +283,7 @@ def set_worker_password(worker_id: int, data: PasswordSet, admin: AdminUser, ses
     session.add(worker)
     end_all_sign_ins(session, worker.id)
     session.commit()
+    changes.bump(admin.company_id)
     session.refresh(worker)
     return to_user_read(worker)
 
@@ -260,6 +296,7 @@ def remove_worker(worker_id: int, admin: AdminUser, session: SessionDep):
     session.add(worker)
     end_all_sign_ins(session, worker.id)
     session.commit()
+    changes.bump(admin.company_id)
     session.refresh(worker)
     return to_user_read(worker)
 
@@ -270,6 +307,7 @@ def restore_worker(worker_id: int, admin: AdminUser, session: SessionDep):
     worker.active = True
     session.add(worker)
     session.commit()
+    changes.bump(admin.company_id)
     session.refresh(worker)
     return to_user_read(worker)
 
@@ -292,7 +330,7 @@ def list_jobs(user: CurrentUser, session: SessionDep):
 
 @app.post("/api/jobs", response_model=JobRead, status_code=201)
 def create_job(data: JobCreate, worker: WorkerUser, session: SessionDep):
-    job = Job.model_validate({**data.model_dump(exclude={"details"}), "worker_id": worker.id})
+    job = Job.model_validate({**data.model_dump(exclude={"details"}), "worker_id": worker.id, "created_at": now()})
     session.add(job)
     session.flush()  # gives job an id
     details = []
@@ -300,7 +338,9 @@ def create_job(data: JobCreate, worker: WorkerUser, session: SessionDep):
         row = JobDetail(job_id=job.id, position=position, label=detail.label.strip(), value=detail.value.strip())
         session.add(row)
         details.append(row)
+    emails.queue_job(session, job, worker.company_id)
     session.commit()
+    changes.bump(worker.company_id)
     session.refresh(job)
     return to_job_read(job, details, worker.username)
 
@@ -314,8 +354,18 @@ def delete_job(job_id: int, worker: WorkerUser, session: SessionDep):
         raise HTTPException(status_code=409, detail="Paid jobs cannot be deleted")
     for detail in session.exec(select(JobDetail).where(JobDetail.job_id == job_id)).all():
         session.delete(detail)
+    emails.cancel_job(session, job_id)
     session.delete(job)
     session.commit()
+    changes.bump(worker.company_id)
+
+
+# ---------- Changes ----------
+
+@app.get("/api/changes")
+def get_changes(user: CurrentUser):
+    """Open pages ask this every few seconds and reload their lists only when the version is different."""
+    return {"version": changes.version(user.company_id)}
 
 
 # ---------- Payments ----------
@@ -339,13 +389,19 @@ def mark_worker_paid(data: PaymentCreate, admin: AdminUser, session: SessionDep)
     ).all()
     if not unpaid:
         raise HTTPException(status_code=409, detail="This worker has no unpaid jobs")
+    # The admin saw a different number of unpaid jobs (e.g. a new entry arrived meanwhile): pay nothing,
+    # so nobody pays for jobs they haven't seen
+    if data.expected_count is not None and data.expected_count != len(unpaid):
+        raise HTTPException(status_code=409, detail="unpaid_changed")
     payment = Payment(worker_id=worker.id, paid_at=now())
     session.add(payment)
     session.flush()  # gives payment an id
     for job in unpaid:
         job.payment_id = payment.id
         session.add(job)
+    emails.queue_payment(session, payment)
     session.commit()
+    changes.bump(admin.company_id)
     session.refresh(payment)
     return payment
 
@@ -359,8 +415,11 @@ def undo_payment(payment_id: int, admin: AdminUser, session: SessionDep):
     for job in session.exec(select(Job).where(Job.payment_id == payment_id)).all():
         job.payment_id = None
         session.add(job)
+    # Undone before the email went out: it's never sent
+    emails.cancel_payment(session, payment_id)
     session.delete(payment)
     session.commit()
+    changes.bump(admin.company_id)
 
 
 # ---------- Quick prices (the current user's own) ----------
@@ -431,3 +490,7 @@ def delete_saved_detail(detail_id: int, user: CurrentUser, session: SessionDep):
         raise HTTPException(status_code=404, detail="Saved detail not found")
     session.delete(saved)
     session.commit()
+
+
+# Last, so every /api route above is matched first
+web.serve_frontend(app)
