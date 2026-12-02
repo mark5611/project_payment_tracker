@@ -216,6 +216,8 @@ class Job(JobBase, table=True):
     worker_id: int = Field(foreign_key="user.id", index=True)
     # None = unpaid; set when the admin marks the job as paid
     payment_id: int | None = Field(default=None, foreign_key="payment.id", index=True)
+    # Goes up by one with every edit, so a payment can check the admin saw the latest version
+    revision: int = Field(default=0, sa_column_kwargs={"server_default": "0"})
 
 
 class DetailIn(SQLModel):
@@ -232,6 +234,7 @@ class JobRead(JobBase):
     worker_id: int
     worker_name: str
     payment_id: int | None
+    revision: int
     details: list[DetailIn]
     total: Decimal  # calculated, not stored
 
@@ -269,6 +272,8 @@ class PaymentCreate(SQLModel):
     worker_id: int
     # How many unpaid jobs the admin saw; if the server has a different number, nothing is paid
     expected_count: int | None = None
+    # The unpaid jobs the admin saw, as {job id: revision}; any difference (new, deleted or edited) pays nothing
+    expected_jobs: dict[int, int] | None = Field(default=None, max_length=10_000)
 
 
 class PaymentRead(SQLModel):
