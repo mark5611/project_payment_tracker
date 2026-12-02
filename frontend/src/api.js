@@ -145,6 +145,16 @@ export const api = {
     deleteJob(id) {
         return request('DELETE', `/api/jobs/${id}`);
     },
+    updateJob(id, job) {
+        return request('PUT', `/api/jobs/${id}`, job);
+    },
+    // Tells the server an edit form is open (and still open), so the entry can't be paid meanwhile
+    startEditing(id) {
+        return request('POST', `/api/jobs/${id}/editing`);
+    },
+    stopEditing(id) {
+        return request('DELETE', `/api/jobs/${id}/editing`);
+    },
     listQuickPrices() {
         return request('GET', '/api/quick-prices');
     },
@@ -166,9 +176,13 @@ export const api = {
     listPayments() {
         return request('GET', '/api/payments');
     },
-    // expectedCount: how many unpaid jobs the admin saw; the server pays nothing if that's out of date
-    markWorkerPaid(workerId, expectedCount) {
-        return request('POST', '/api/payments', { worker_id: workerId, expected_count: expectedCount });
+    // expectedJobs: the unpaid jobs the admin saw ({ id: revision }); the server pays nothing if that's out of date
+    markWorkerPaid(workerId, expectedJobs) {
+        return request('POST', '/api/payments', {
+            worker_id: workerId,
+            expected_count: Object.keys(expectedJobs).length,
+            expected_jobs: expectedJobs,
+        });
     },
     changes() {
         return request('GET', '/api/changes');

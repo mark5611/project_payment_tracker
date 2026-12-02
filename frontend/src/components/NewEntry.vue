@@ -160,10 +160,15 @@
             </div>
         </section>
 
-        <button type="submit" id="saveJob" class="btn btn-primary btn-lg" :disabled="saving">
-            <span class="spinner-border spinner-border-sm me-2" v-if="saving"></span>
-            {{ saving ? $t('entry.saving') : $t('entry.save') }}
-        </button>
+        <div class="d-flex flex-wrap gap-2">
+            <button type="submit" id="saveJob" class="btn btn-primary btn-lg" :disabled="saving">
+                <span class="spinner-border spinner-border-sm me-2" v-if="saving"></span>
+                {{ saving ? $t('entry.saving') : $t(editing ? 'entry.saveChanges' : 'entry.save') }}
+            </button>
+            <button type="button" class="btn btn-outline-secondary btn-lg" v-if="editing" :disabled="saving" @click="emit('cancel')">
+                {{ $t('common.cancel') }}
+            </button>
+        </div>
     </form>
 </template>
 
@@ -174,6 +179,7 @@ import { t } from '../i18n.js';
 import RemoveIcon from './RemoveIcon.vue';
 import {
     CURRENCIES,
+    error,
     formatAmount,
     formatPrice,
     jobs,
@@ -185,23 +191,33 @@ import {
     successMessage,
 } from '../store.js';
 
+const props = defineProps({
+    // An existing unpaid entry to edit; null = a new entry
+    job: { type: Object, default: null },
+});
+const emit = defineEmits(['saved', 'cancel']);
+const editing = props.job !== null;
+
 const SYMBOL_TO_CODE = { 'Ft': 'HUF', '€': 'EUR', '$': 'USD' };
 
-const taskName = ref('');
-const completionDate = ref(todayString());
-const priceInput = ref('');
-const currency = ref(loadLastCurrency());
-const quantity = ref(1);
-const setPrice = ref(null); // { amount, currency }
+const taskName = ref(editing ? props.job.task_name : '');
+const completionDate = ref(editing ? props.job.completion_date : todayString());
+const priceInput = ref(editing ? Number(props.job.unit_price).toFixed(2) : '');
+const currency = ref(editing ? props.job.currency : loadLastCurrency());
+const quantity = ref(editing ? props.job.quantity : 1);
+const setPrice = ref(editing ? { amount: props.job.unit_price, currency: props.job.currency } : null); // { amount, currency }
 
-// Custom details on this entry: { key, label, value, sourceId } (sourceId = the saved card it came from)
 // Input limits, kept in step with the backend (models.py)
 const MAX_TASK_NAME = 200;
 const MAX_QUANTITY = 1000000;
 const MAX_DETAILS = 20;
 
-const details = ref([]);
+// Custom details on this entry: { key, label, value, sourceId } (sourceId = the saved card it came from)
 let nextDetailKey = 1;
+const details = ref(editing ? props.job.details.map(d => {
+    const card = savedDetails.value.find(c => c.label === d.label && c.value === d.value);
+    return { key: nextDetailKey++, label: d.label, value: d.value, sourceId: card?.id ?? null };
+}) : []);
 const showSaved = ref(loadSetting('showSavedDetails', true));
 
 watch(showSaved, value => {
@@ -229,9 +245,11 @@ function loadLastCurrency() {
     return 'HUF';
 }
 
-// Last used currency becomes the default
+// Last used currency becomes the default for new entries (editing an old one doesn't change it)
 watch(currency, value => {
-    saveSetting('lastCurrency', value);
+    if (!editing) {
+        saveSetting('lastCurrency', value);
+    }
 });
 
 const qty = computed(() => {
@@ -372,16 +390,21 @@ function saveJob() {
     if (Object.keys(fieldErrors.value).length > 0) {
         return;
     }
+    const data = {
+        task_name: taskName.value.trim(),
+        completion_date: completionDate.value,
+        unit_price: setPrice.value.amount,
+        currency: setPrice.value.currency,
+        quantity: qty.value,
+        details: filledDetails.value,
+    };
     saving.value = true;
+    if (editing) {
+        saveEdit(data);
+        return;
+    }
     run(async () => {
-        const job = await api.createJob({
-            task_name: taskName.value.trim(),
-            completion_date: completionDate.value,
-            unit_price: setPrice.value.amount,
-            currency: setPrice.value.currency,
-            quantity: qty.value,
-            details: filledDetails.value,
-        });
+        const job = await api.createJob(data);
         jobs.value.unshift(job);
         successMessage.value = t('entry.saved', { name: job.task_name });
         try {
@@ -400,6 +423,35 @@ function saveJob() {
         details.value = [];
         submitted.value = false;
     }, t('entry.errSave')).finally(() => {
+        saving.value = false;
+    });
+}
+
+function saveEdit(data) {
+    run(async () => {
+        let job;
+        try {
+            job = await api.updateJob(props.job.id, data);
+        }
+        catch (e) {
+            if (e.status === 409) {
+                // Marked as paid while the form was open: paid entries can't be changed
+                error.value = t('entry.paidMeanwhile');
+                emit('cancel');
+                return;
+            }
+            throw e;
+        }
+        jobs.value = jobs.value.map(j => (j.id === job.id ? job : j));
+        successMessage.value = t('entry.updated', { name: job.task_name });
+        try {
+            await saveDetailCards(job.details);
+        }
+        catch (e) {
+            console.error(e);
+        }
+        emit('saved');
+    }, t('entry.errUpdate')).finally(() => {
         saving.value = false;
     });
 }

@@ -50,6 +50,15 @@
                             <JobLine :job="job" />
                             <div class="d-flex align-items-center gap-3">
                                 <span class="fw-semibold text-nowrap">{{ formatPrice(job.total, job.currency) }}</span>
+                                <button
+                                    type="button"
+                                    class="btn btn-sm btn-outline-secondary"
+                                    v-if="!isAdmin"
+                                    :disabled="busy"
+                                    @click.stop="editJobId = job.id"
+                                >
+                                    {{ $t('common.edit') }}
+                                </button>
                                 <ConfirmButton
                                     @click.stop
                                     v-if="!isAdmin"
@@ -133,6 +142,15 @@
                     </div>
                     <div class="d-flex align-items-center gap-3">
                         <span class="fw-semibold text-nowrap">{{ formatPrice(job.total, job.currency) }}</span>
+                        <button
+                            type="button"
+                            class="btn btn-sm btn-outline-secondary"
+                            v-if="!isAdmin && !paymentOf(job)"
+                            :disabled="busy"
+                            @click.stop="editJobId = job.id"
+                        >
+                            {{ $t('common.edit') }}
+                        </button>
                         <ConfirmButton
                             @click.stop
                             v-if="!isAdmin && !paymentOf(job)"
@@ -147,6 +165,7 @@
         </template>
         <p class="text-body-secondary" v-else-if="!filterActive">{{ $t('completed.noJobs') }}</p>
 
+        <EditJobModal v-if="editJob" :job="editJob" @close="editJobId = null" />
         <JobDetailsModal v-if="openJob" :job="openJob" :payment="paymentOf(openJob)" :show-worker="isAdmin" @close="openJobId = null" />
     </div>
 </template>
@@ -157,6 +176,7 @@ import { api } from '../api.js';
 import { t } from '../i18n.js';
 import { emptyFilter, isFilterActive, jobMatches } from '../filter.js';
 import ConfirmButton from './ConfirmButton.vue';
+import EditJobModal from './EditJobModal.vue';
 import JobDetailsModal from './JobDetailsModal.vue';
 import JobFilter from './JobFilter.vue';
 import {
@@ -212,6 +232,13 @@ function rowProps(job) {
         },
     };
 }
+
+// Worker's own unpaid entry being edited (closes by itself if the entry is paid or deleted meanwhile)
+const editJobId = ref(null);
+const editJob = computed(() => {
+    return jobs.value.find(job => job.id === editJobId.value && job.payment_id === null) ?? null;
+});
+
 const filter = ref(emptyFilter());
 
 // Batches the user opened (no filter) / closed (while filtering, matching batches start open)
@@ -316,13 +343,19 @@ async function withBusy(action) {
 function markWorkerPaid(section) {
     const count = section.allUnpaid.length;
     const worker = section.worker;
+    const expectedJobs = Object.fromEntries(section.allUnpaid.map(job => [job.id, job.revision]));
     withBusy(() => {
         return run(async () => {
             let payment;
             try {
-                payment = await api.markWorkerPaid(worker.id, count);
+                payment = await api.markWorkerPaid(worker.id, expectedJobs);
             }
             catch (e) {
+                if (e.status === 409 && e.detail === 'worker_editing') {
+                    // Nothing was paid; the worker is changing an entry right now
+                    error.value = t('completed.workerEditing', { name: worker.username });
+                    return;
+                }
                 if (e.status === 409) {
                     // The unpaid jobs changed since this page last loaded: nothing was paid. Show the current list.
                     await reloadSharedLists();

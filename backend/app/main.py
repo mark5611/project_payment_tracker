@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from sqlmodel import Session, col, select
 
-from . import account, changes, emails, web
+from . import account, changes, edits, emails, web
 from .settings import PRODUCTION
 
 from .auth import (
@@ -355,9 +355,57 @@ def delete_job(job_id: int, worker: WorkerUser, session: SessionDep):
     for detail in session.exec(select(JobDetail).where(JobDetail.job_id == job_id)).all():
         session.delete(detail)
     emails.cancel_job(session, job_id)
+    edits.stop(job_id)
     session.delete(job)
     session.commit()
     changes.bump(worker.company_id)
+
+
+def get_own_unpaid_job(session: Session, worker: User, job_id: int) -> Job:
+    job = session.get(Job, job_id)
+    if job is None or job.worker_id != worker.id:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.payment_id is not None:
+        raise HTTPException(status_code=409, detail="job_paid")
+    return job
+
+
+@app.post("/api/jobs/{job_id}/editing", status_code=204)
+def start_editing(job_id: int, worker: WorkerUser, session: SessionDep):
+    """The edit form is open (sent when it opens and every few seconds after). While it lasts, the admin
+    can't mark this worker as paid."""
+    get_own_unpaid_job(session, worker, job_id)
+    edits.start(job_id, worker.id)
+
+
+@app.delete("/api/jobs/{job_id}/editing", status_code=204)
+def stop_editing(job_id: int, worker: WorkerUser, session: SessionDep):
+    job = session.get(Job, job_id)
+    if job is not None and job.worker_id == worker.id:
+        edits.stop(job_id)
+
+
+@app.put("/api/jobs/{job_id}", response_model=JobRead)
+def update_job(job_id: int, data: JobCreate, worker: WorkerUser, session: SessionDep):
+    """Saves an edited entry. Only unpaid entries can be edited. No new email is sent: an email still
+    waiting to go out is written at sending time, so it shows the edited entry."""
+    job = get_own_unpaid_job(session, worker, job_id)
+    for field, value in data.model_dump(exclude={"details"}).items():
+        setattr(job, field, value)
+    job.revision += 1
+    session.add(job)
+    for old in session.exec(select(JobDetail).where(JobDetail.job_id == job_id)).all():
+        session.delete(old)
+    details = []
+    for position, detail in enumerate(data.details):
+        row = JobDetail(job_id=job.id, position=position, label=detail.label.strip(), value=detail.value.strip())
+        session.add(row)
+        details.append(row)
+    session.commit()
+    edits.stop(job_id)
+    changes.bump(worker.company_id)
+    session.refresh(job)
+    return to_job_read(job, details, worker.username)
 
 
 # ---------- Changes ----------
@@ -393,6 +441,11 @@ def mark_worker_paid(data: PaymentCreate, admin: AdminUser, session: SessionDep)
     # so nobody pays for jobs they haven't seen
     if data.expected_count is not None and data.expected_count != len(unpaid):
         raise HTTPException(status_code=409, detail="unpaid_changed")
+    if data.expected_jobs is not None and data.expected_jobs != {job.id: job.revision for job in unpaid}:
+        raise HTTPException(status_code=409, detail="unpaid_changed")
+    # An entry is open in an edit form: paying now could pay the old version
+    if edits.worker_is_editing(worker.id):
+        raise HTTPException(status_code=409, detail="worker_editing")
     payment = Payment(worker_id=worker.id, paid_at=now())
     session.add(payment)
     session.flush()  # gives payment an id
