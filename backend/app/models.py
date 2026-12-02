@@ -24,6 +24,19 @@ class Role(str, Enum):
     WORKER = "worker"
 
 
+class Language(str, Enum):
+    EN = "en"
+    DE = "de"
+    HU = "hu"
+
+
+class NotifyStyle(str, Enum):
+    """How an admin hears about new entries."""
+    EACH = "each"      # one email per entry
+    HOURLY = "hourly"  # one summary per hour
+    DAILY = "daily"    # one summary per day, at digest_hour
+
+
 # ---------- Companies, users and sign-in ----------
 
 class Company(SQLModel, table=True):
@@ -42,6 +55,7 @@ class User(SQLModel, table=True):
     username: str
     # Lower-cased username: unique within a company, matched regardless of case
     username_key: str
+    # Only a confirmed address is stored here; a new one waits in EmailVerification until its link is clicked
     email: str | None = None
     role: Role = Field(max_length=10)
     # False = removed by the admin: can't log in, but their jobs and payments are kept
@@ -49,6 +63,18 @@ class User(SQLModel, table=True):
     # scrypt hash (see passwords.py); None = an account from before passwords, which sets one at its next login
     password_hash: str | None = None
     created_at: datetime
+
+    # ----- Account settings and email notifications -----
+    language: Language = Field(default=Language.EN, max_length=2, sa_column_kwargs={"server_default": "EN"})
+    # Ticked "receive email notifications" (only possible with a confirmed email)
+    notify: bool = Field(default=False, sa_column_kwargs={"server_default": "0"})
+    # Admins only
+    notify_style: NotifyStyle = Field(default=NotifyStyle.EACH, max_length=10, sa_column_kwargs={"server_default": "EACH"})
+    digest_hour: int = Field(default=18, ge=0, le=23, sa_column_kwargs={"server_default": "18"})
+    # Jobs created up to this moment are already covered by a summary
+    digest_covered_until: datetime | None = None
+    # Secret part of the unsubscribe link in every email
+    unsubscribe_key: str | None = None
 
 
 class AuthToken(SQLModel, table=True):
@@ -64,11 +90,44 @@ class AuthToken(SQLModel, table=True):
     replaced_at: datetime | None = None
 
 
+class EmailVerification(SQLModel, table=True):
+    """A new email address waiting for its confirmation link to be clicked. Only the link's hash is stored."""
+    token_hash: str = Field(primary_key=True)
+    user_id: int = Field(foreign_key="user.id", index=True)
+    email: str
+    expires_at: datetime
+
+
+class EmailKind(str, Enum):
+    PAYMENT = "payment"  # to a worker: their jobs were marked as paid
+    JOB = "job"          # to an admin: a worker made a new entry
+    DIGEST = "digest"    # to an admin: hourly or daily summary of new entries
+
+
+class OutboxEmail(SQLModel, table=True):
+    """A notification waiting to be sent. The text is written at sending time, from what still exists then:
+    an undone payment or a deleted job means nothing is sent."""
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="user.id", index=True)
+    kind: EmailKind = Field(max_length=10)
+    payment_id: int | None = None
+    job_id: int | None = None
+    # Digests: the jobs created in (covers_from, covers_until]
+    covers_from: datetime | None = None
+    covers_until: datetime | None = None
+    send_after: datetime = Field(index=True)
+    attempts: int = 0
+    last_error: str | None = None
+    created_at: datetime
+
+
 class CompanyCreate(SQLModel):
     company_name: str = Field(min_length=1, max_length=100)
     username: str = Field(min_length=1, max_length=50)
     email: str | None = Field(default=None, max_length=254)
     password: str = Field(min_length=PASSWORD_MIN, max_length=PASSWORD_MAX)
+    # The language the app is shown in, so the confirmation email matches it
+    language: "Language" = Language.EN
 
 
 class LoginIn(SQLModel):
@@ -79,7 +138,6 @@ class LoginIn(SQLModel):
 
 class WorkerCreate(SQLModel):
     username: str = Field(min_length=1, max_length=50)
-    email: str | None = Field(default=None, max_length=254)
     password: str = Field(min_length=PASSWORD_MIN, max_length=PASSWORD_MAX)
 
 
@@ -96,7 +154,6 @@ class PasswordChange(SQLModel):
 
 class WorkerUpdate(SQLModel):
     username: str = Field(min_length=1, max_length=50)
-    email: str | None = Field(default=None, max_length=254)
 
 
 class UserRead(SQLModel):
@@ -111,6 +168,29 @@ class UserRead(SQLModel):
 class Me(UserRead):
     company_id: int
     company_name: str
+    language: Language
+    notify: bool
+    notify_style: NotifyStyle
+    digest_hour: int
+    # A new address waiting for its confirmation link, if any
+    pending_email: str | None
+
+
+class AccountUpdate(SQLModel):
+    """Any of these can be sent; missing ones stay as they are."""
+    language: Language | None = None
+    notify: bool | None = None
+    notify_style: NotifyStyle | None = None
+    digest_hour: int | None = Field(default=None, ge=0, le=23)
+
+
+class EmailChange(SQLModel):
+    # None or "" removes the email (and turns notifications off)
+    email: str | None = Field(default=None, max_length=254)
+
+
+class TokenIn(SQLModel):
+    token: str = Field(min_length=1, max_length=200)
 
 
 class LoginResult(SQLModel):
@@ -130,6 +210,8 @@ class JobBase(SQLModel):
 
 class Job(JobBase, table=True):
     id: int | None = Field(default=None, primary_key=True)
+    # When the entry was made (None for entries from before this was recorded)
+    created_at: datetime | None = Field(default=None, index=True)
     # The worker who completed the job
     worker_id: int = Field(foreign_key="user.id", index=True)
     # None = unpaid; set when the admin marks the job as paid
@@ -185,6 +267,8 @@ class Payment(SQLModel, table=True):
 
 class PaymentCreate(SQLModel):
     worker_id: int
+    # How many unpaid jobs the admin saw; if the server has a different number, nothing is paid
+    expected_count: int | None = None
 
 
 class PaymentRead(SQLModel):

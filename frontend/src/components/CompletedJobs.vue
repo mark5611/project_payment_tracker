@@ -160,11 +160,13 @@ import ConfirmButton from './ConfirmButton.vue';
 import JobDetailsModal from './JobDetailsModal.vue';
 import JobFilter from './JobFilter.vue';
 import {
+    error,
     formatDateTime,
     formatPrice,
     formatTotals,
     jobs,
     payments,
+    reloadSharedLists,
     run,
     successMessage,
     workers,
@@ -316,7 +318,19 @@ function markWorkerPaid(section) {
     const worker = section.worker;
     withBusy(() => {
         return run(async () => {
-            const payment = await api.markWorkerPaid(worker.id);
+            let payment;
+            try {
+                payment = await api.markWorkerPaid(worker.id, count);
+            }
+            catch (e) {
+                if (e.status === 409) {
+                    // The unpaid jobs changed since this page last loaded: nothing was paid. Show the current list.
+                    await reloadSharedLists();
+                    error.value = t('completed.unpaidChanged', { name: worker.username });
+                    return;
+                }
+                throw e;
+            }
             for (const job of jobs.value) {
                 if (job.payment_id === null && job.worker_id === worker.id) {
                     job.payment_id = payment.id;

@@ -44,7 +44,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { LANGUAGES, setLanguage } from '../i18n.js';
-import { clearMessages } from '../store.js';
+import { clearMessages, syncLanguage } from '../store.js';
 import { theme, toggleTheme } from '../theme.js';
 
 const { locale, t } = useI18n({ useScope: 'global' });
@@ -55,6 +55,8 @@ const toggleLabel = computed(() => {
 
 function changeLanguage(code) {
     setLanguage(code);
+    // Saved to the account too, so emails come in this language
+    syncLanguage();
     // Messages already on screen were written in the old language
     clearMessages();
 }
