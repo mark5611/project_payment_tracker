@@ -1,6 +1,9 @@
 <template>
     <div class="mx-auto" style="max-width: 480px;">
-        <h1 class="h3 mb-4 text-center">Settled</h1>
+        <h1 class="brand mb-4">
+            <img src="/settled-logo.svg" alt="" width="40" height="40">
+            <span>Settled</span>
+        </h1>
 
         <ul class="nav nav-tabs mb-4">
             <li class="nav-item">
