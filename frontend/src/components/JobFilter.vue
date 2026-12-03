@@ -22,7 +22,14 @@
                     <label for="filterWorker" class="form-label">{{ $t('filter.worker') }}</label>
                     <select id="filterWorker" class="form-select" v-model="filter.workerId">
                         <option value="">{{ $t('filter.everyWorker') }}</option>
-                        <option v-for="w in workers" :key="w.id" :value="String(w.id)">{{ w.username }}{{ w.active ? '' : $t('filter.removedSuffix') }}</option>
+                        <option v-for="w in workers" :key="w.id" :value="String(w.id)">{{ w.username }}{{ w.status === 'active' ? '' : $t('filter.removedSuffix') }}</option>
+                    </select>
+                </div>
+                <div class="col-md-12" v-if="companies.length > 1">
+                    <label for="filterCompany" class="form-label">{{ $t('filter.company') }}</label>
+                    <select id="filterCompany" class="form-select" v-model="filter.companyId">
+                        <option value="">{{ $t('filter.everyCompany') }}</option>
+                        <option v-for="c in companies" :key="c.company_id" :value="String(c.company_id)">{{ c.company_name }}</option>
                     </select>
                 </div>
                 <div class="col-md-8">
@@ -66,6 +73,8 @@ const filter = defineModel({ type: Object, required: true });
 defineProps({
     // Admin only: lets the admin filter by worker (an empty list hides the field)
     workers: { type: Array, default: () => [] },
+    // Worker only: lets a worker filter by company (hidden with one company or fewer)
+    companies: { type: Array, default: () => [] },
 });
 const open = ref(false);
 
@@ -74,6 +83,9 @@ const activeCount = computed(() => {
     const f = filter.value;
     let count = 0;
     if (f.workerId !== '') {
+        count++;
+    }
+    if (f.companyId !== '') {
         count++;
     }
     if (f.name.trim() !== '') {

@@ -14,9 +14,10 @@ export const jobs = ref([]);
 export const quickPrices = ref([]);
 export const payments = ref([]);
 export const savedDetails = ref([]);
-export const workers = ref([]); // admin only
+export const workers = ref([]); // admin only: the company's memberships ({ id, username, status, ... })
+export const companies = ref([]); // worker only: invites and companies ({ company_id, company_name, status, ... })
 
-// Logged-in user: { id, username, email, role, company_id, company_name }, or null
+// Logged-in user: { id, username, email, role, company_id, company_name (admins only) }, or null
 export const currentUser = ref(null);
 // True until we know whether a saved sign-in is still valid
 export const checkingLogin = ref(true);
@@ -90,20 +91,21 @@ let lastVersion = null; // the server's change version the lists were loaded at
 let checkTimer = null;
 let checking = false;
 
-// Jobs, payments and (admins) workers: the lists other people can change
+// Jobs, payments and workers (admins) or companies (workers): the lists other people can change
 async function fetchSharedLists() {
     const isAdmin = currentUser.value?.role === 'admin';
-    const [savedJobs, savedPayments, savedWorkers] = await Promise.all([
+    const [savedJobs, savedPayments, savedWorkers, savedCompanies] = await Promise.all([
         api.listJobs(),
         api.listPayments(),
         isAdmin ? api.listWorkers() : null,
+        isAdmin ? null : api.listCompanies(),
     ]);
-    return { savedJobs, savedPayments, savedWorkers };
+    return { savedJobs, savedPayments, savedWorkers, savedCompanies };
 }
 
 // Swaps in fresh lists. Everything on screen is keyed by id (open groups, filters, the open job),
 // so what the user is doing stays as it is; half-typed forms aren't touched.
-function applySharedLists({ savedJobs, savedPayments, savedWorkers }, countNew) {
+function applySharedLists({ savedJobs, savedPayments, savedWorkers, savedCompanies }, countNew) {
     if (countNew && currentUser.value?.role === 'admin') {
         const known = new Set(jobs.value.map(job => job.id));
         newEntryCount.value += savedJobs.filter(job => !known.has(job.id)).length;
@@ -112,6 +114,9 @@ function applySharedLists({ savedJobs, savedPayments, savedWorkers }, countNew) 
     payments.value = savedPayments;
     if (savedWorkers) {
         workers.value = savedWorkers;
+    }
+    if (savedCompanies) {
+        companies.value = savedCompanies;
     }
 }
 
@@ -177,8 +182,10 @@ export function loadAll() {
         const [savedJobs, savedPayments, extra] = await Promise.all([
             api.listJobs(),
             api.listPayments(),
-            // Admins manage workers; workers have their own quick prices and detail cards
-            isAdmin ? api.listWorkers() : Promise.all([api.listQuickPrices(), api.listSavedDetails()]),
+            // Admins manage workers; workers have their companies, quick prices and detail cards
+            isAdmin
+                ? api.listWorkers()
+                : Promise.all([api.listCompanies(), api.listQuickPrices(), api.listSavedDetails()]),
         ]);
         jobs.value = savedJobs;
         payments.value = savedPayments;
@@ -186,7 +193,7 @@ export function loadAll() {
             workers.value = extra;
         }
         else {
-            [quickPrices.value, savedDetails.value] = extra;
+            [companies.value, quickPrices.value, savedDetails.value] = extra;
         }
         lastVersion = version;
     }, t('errors.load'));
@@ -200,6 +207,7 @@ function clearData() {
     payments.value = [];
     savedDetails.value = [];
     workers.value = [];
+    companies.value = [];
     clearMessages();
 }
 
@@ -271,8 +279,22 @@ export async function restoreLogin() {
 export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 128;
 
-export async function login(companyName, username, password) {
-    signedIn(await api.login({ company_name: companyName, username, password }));
+export async function login(username, password) {
+    signedIn(await api.login({ username, password }));
+}
+
+export async function registerWorker(username, email, password) {
+    signedIn(await api.registerWorker({
+        username,
+        email: email || null,
+        password,
+        language: i18n.global.locale.value,
+    }));
+}
+
+// From the link in a "forgot password" email: sets the new password and signs in
+export async function resetPassword(token, password) {
+    signedIn(await api.resetPassword(token, password));
 }
 
 export async function registerCompany(companyName, username, email, password) {
