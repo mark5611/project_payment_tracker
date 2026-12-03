@@ -1,5 +1,26 @@
 <template>
-    <form novalidate @submit.prevent="saveJob">
+    <!-- Not working for any company yet: nowhere to send an entry -->
+    <div class="alert alert-info" role="status" v-if="!editing && !activeCompanies.length">
+        {{ $t('entry.noCompanies') }}
+    </div>
+    <form novalidate @submit.prevent="saveJob" v-else>
+        <!-- Which company the entry goes to (hidden when there is only one) -->
+        <div class="mb-3" v-if="!editing && activeCompanies.length > 1">
+            <label for="entryCompany" class="form-label">{{ $t('entry.company') }} <span class="text-danger">*</span></label>
+            <select
+                id="entryCompany"
+                class="form-select"
+                :class="{ 'is-invalid': showError('company') }"
+                v-model="companyId"
+            >
+                <option :value="null" disabled>{{ $t('entry.chooseCompany') }}</option>
+                <option v-for="c in activeCompanies" :key="c.company_id" :value="c.company_id">{{ c.company_name }}</option>
+            </select>
+            <ul class="invalid-feedback mb-0" v-if="showError('company')">
+                <li>{{ fieldErrors.company }}</li>
+            </ul>
+        </div>
+        <p class="text-body-secondary small mb-3" v-else-if="editing">{{ $t('entry.forCompany', { name: job.company_name }) }}</p>
         <div class="mb-3">
             <label for="taskName" class="form-label">{{ $t('common.taskName') }} <span class="text-danger">*</span></label>
             <textarea
@@ -179,6 +200,7 @@ import { t } from '../i18n.js';
 import RemoveIcon from './RemoveIcon.vue';
 import {
     CURRENCIES,
+    companies,
     error,
     formatAmount,
     formatPrice,
@@ -199,6 +221,37 @@ const emit = defineEmits(['saved', 'cancel']);
 const editing = props.job !== null;
 
 const SYMBOL_TO_CODE = { 'Ft': 'HUF', '€': 'EUR', '$': 'USD' };
+
+// ---------- Company ----------
+
+const activeCompanies = computed(() => {
+    return companies.value.filter(c => c.status === 'active');
+});
+
+// The last company used is the default; with only one company it's picked automatically
+const companyId = ref(null);
+
+function pickCompany() {
+    const ids = activeCompanies.value.map(c => c.company_id);
+    if (ids.includes(companyId.value)) {
+        return;
+    }
+    if (ids.length === 1) {
+        companyId.value = ids[0];
+        return;
+    }
+    const last = loadSetting('lastCompany', null);
+    companyId.value = ids.includes(last) ? last : null;
+}
+
+// Companies load with the page and can change (joining, leaving) while it's open
+watch(activeCompanies, pickCompany, { immediate: true });
+
+watch(companyId, value => {
+    if (!editing && value !== null) {
+        saveSetting('lastCompany', value);
+    }
+});
 
 const taskName = ref(editing ? props.job.task_name : '');
 const completionDate = ref(editing ? props.job.completion_date : todayString());
@@ -329,6 +382,9 @@ async function saveDetailCards(used) {
 
 const fieldErrors = computed(() => {
     const errors = {};
+    if (!editing && companyId.value === null) {
+        errors.company = t('entry.companyMissing');
+    }
     if (taskName.value.trim() === '') {
         errors.taskName = t('common.required');
     }
@@ -398,13 +454,27 @@ function saveJob() {
         quantity: qty.value,
         details: filledDetails.value,
     };
+    if (!editing) {
+        data.company_id = companyId.value;
+    }
     saving.value = true;
     if (editing) {
         saveEdit(data);
         return;
     }
     run(async () => {
-        const job = await api.createJob(data);
+        let job;
+        try {
+            job = await api.createJob(data);
+        }
+        catch (e) {
+            if (e.status === 403) {
+                // No longer working for that company (left or removed meanwhile)
+                error.value = t('entry.notMember');
+                return;
+            }
+            throw e;
+        }
         jobs.value.unshift(job);
         successMessage.value = t('entry.saved', { name: job.task_name });
         try {

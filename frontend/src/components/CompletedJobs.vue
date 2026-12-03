@@ -1,15 +1,17 @@
 <template>
     <div>
-        <JobFilter v-model="filter" :workers="isAdmin ? workers : []" />
+        <JobFilter v-model="filter" :workers="isAdmin ? sectionOwners : []" :companies="isAdmin ? [] : sectionOwners" />
 
         <p class="text-body-secondary" v-if="filterActive && !matchedJobs.length">{{ $t('completed.noMatch') }}</p>
 
-        <!-- ===== Job groups (admin: one section per worker) ===== -->
+        <!-- ===== Job groups (admin: one section per worker; worker: one section per company) ===== -->
         <template v-if="filter.mode === 'group'">
             <section class="worker-section mb-5" v-for="section in sections" :key="section.key">
-                <h2 class="h5 d-flex flex-wrap align-items-center gap-2 mb-3" v-if="isAdmin">
-                    {{ section.worker.username }}
-                    <span class="badge rounded-pill text-bg-secondary fs-6 fw-normal" v-if="!section.worker.active">{{ $t('completed.removed') }}</span>
+                <h2 class="h5 d-flex flex-wrap align-items-center gap-2 mb-3" v-if="sections.length > 1 || isAdmin">
+                    {{ section.title }}
+                    <span class="badge rounded-pill text-bg-secondary fs-6 fw-normal" v-if="section.status !== 'active'">
+                        {{ $t(`completed.membership.${section.status}`) }}
+                    </span>
                     <span class="badge rounded-pill text-bg-warning fs-6 fw-normal" v-if="section.allUnpaid.length">
                         {{ $t('completed.unpaidCount', { n: section.allUnpaid.length }) }}
                     </span>
@@ -53,7 +55,7 @@
                                 <button
                                     type="button"
                                     class="btn btn-sm btn-outline-secondary"
-                                    v-if="!isAdmin"
+                                    v-if="canChange(job)"
                                     :disabled="busy"
                                     @click.stop="editJobId = job.id"
                                 >
@@ -61,7 +63,7 @@
                                 </button>
                                 <ConfirmButton
                                     @click.stop
-                                    v-if="!isAdmin"
+                                    v-if="canChange(job)"
                                     button-class="btn-close"
                                     :title="$t('common.delete')"
                                     :disabled="busy"
@@ -115,8 +117,11 @@
                     </div>
                 </div>
             </section>
-            <p class="text-body-secondary" v-if="isAdmin && !workers.length">
+            <p class="text-body-secondary" v-if="isAdmin && !sectionOwners.length">
                 {{ $t('completed.noWorkers') }}
+            </p>
+            <p class="text-body-secondary" v-if="!isAdmin && !sections.length && !filterActive">
+                {{ $t('completed.noJobs') }}
             </p>
         </template>
 
@@ -138,14 +143,14 @@
                             {{ $t('common.paidOn', { date: formatDateTime(paymentOf(job).paid_at) }) }}
                         </span>
                         <span class="badge text-bg-warning" v-else>{{ $t('common.unpaid') }}</span>
-                        <JobLine :job="job" :show-worker="isAdmin" />
+                        <JobLine :job="job" :show-worker="isAdmin" :show-company="!isAdmin && sections.length > 1" />
                     </div>
                     <div class="d-flex align-items-center gap-3">
                         <span class="fw-semibold text-nowrap">{{ formatPrice(job.total, job.currency) }}</span>
                         <button
                             type="button"
                             class="btn btn-sm btn-outline-secondary"
-                            v-if="!isAdmin && !paymentOf(job)"
+                            v-if="canChange(job)"
                             :disabled="busy"
                             @click.stop="editJobId = job.id"
                         >
@@ -153,7 +158,7 @@
                         </button>
                         <ConfirmButton
                             @click.stop
-                            v-if="!isAdmin && !paymentOf(job)"
+                            v-if="canChange(job)"
                             button-class="btn-close"
                             :title="$t('common.delete')"
                             :disabled="busy"
@@ -185,6 +190,7 @@ import {
     formatPrice,
     formatTotals,
     jobs,
+    companies,
     payments,
     reloadSharedLists,
     run,
@@ -199,13 +205,15 @@ const props = defineProps({
 // Task name with date and quantity underneath, shared by every list
 const JobLine = props => {
     return h('div', [
-        h('div', { class: 'fw-semibold' }, props.showWorker ? `${props.job.task_name} · ${props.job.worker_name}` : props.job.task_name),
+        h('div', { class: 'fw-semibold' }, props.showWorker
+            ? `${props.job.task_name} · ${props.job.worker_name}`
+            : (props.showCompany ? `${props.job.task_name} · ${props.job.company_name}` : props.job.task_name)),
         h('small', { class: 'text-body-secondary' },
             `${props.job.completion_date} · ${props.job.quantity} × ${formatPrice(props.job.unit_price, props.job.currency)}`
             + (props.job.details?.length ? ` · ${t('completed.details', props.job.details.length)}` : '')),
     ]);
 };
-JobLine.props = ['job', 'showWorker'];
+JobLine.props = ['job', 'showWorker', 'showCompany'];
 
 const busy = ref(false);
 
@@ -268,16 +276,22 @@ const matchedIds = computed(() => {
     return new Set(matchedJobs.value.map(job => job.id));
 });
 
-// One section per worker for the admin; a worker gets a single section with their own jobs.
+// Who the sections are for: the admin sees each worker who has joined the company; a worker sees each
+// company they have joined. Current ones first, then former ones; alphabetical within each.
+const sectionOwners = computed(() => {
+    const list = props.isAdmin
+        ? workers.value.filter(w => w.joined)
+        : companies.value.filter(c => c.joined);
+    const name = owner => (props.isAdmin ? owner.username : owner.company_name);
+    return [...list].sort((a, b) => ((b.status === 'active') - (a.status === 'active')) || name(a).localeCompare(name(b)));
+});
+
 // Inside a section, unpaid jobs are returned one by one and a matching paid job returns its whole group.
 const sections = computed(() => {
-    // Active workers first, then removed ones; alphabetical within each
-    const owners = props.isAdmin
-        ? [...workers.value].sort((a, b) => (b.active - a.active) || a.username.localeCompare(b.username))
-        : [null];
     const result = [];
-    for (const worker of owners) {
-        const belongs = item => worker === null || item.worker_id === worker.id;
+    for (const owner of sectionOwners.value) {
+        const id = props.isAdmin ? owner.id : owner.company_id;
+        const belongs = item => (props.isAdmin ? item.worker_id : item.company_id) === id;
         const allUnpaid = jobs.value.filter(job => job.payment_id === null && belongs(job));
         const unpaid = allUnpaid.filter(job => matchedIds.value.has(job.id));
         let batches = payments.value.filter(belongs).map(payment => {
@@ -285,21 +299,38 @@ const sections = computed(() => {
             const matchCount = batchJobs.filter(job => matchedIds.value.has(job.id)).length;
             return { payment, jobs: batchJobs, matchCount };
         });
-        // A removed worker only keeps a section while they have jobs
-        if (worker && !worker.active && !jobs.value.some(belongs)) {
+        // A former worker / company only keeps a section while there are jobs
+        if (owner.status !== 'active' && !jobs.value.some(belongs)) {
             continue;
         }
         if (filterActive.value) {
             batches = batches.filter(batch => batch.matchCount > 0);
-            // While filtering, hide workers with nothing that matches
+            // While filtering, hide sections with nothing that matches
             if (!unpaid.length && !batches.length) {
                 continue;
             }
         }
-        result.push({ key: worker ? worker.id : 'me', worker, allUnpaid, unpaid, batches });
+        result.push({
+            key: id,
+            title: props.isAdmin ? owner.username : owner.company_name,
+            status: owner.status,
+            worker: props.isAdmin ? owner : null,
+            allUnpaid,
+            unpaid,
+            batches,
+        });
     }
     return result;
 });
+
+// Workers can change or delete an unpaid entry while they still work for its company
+const activeCompanyIds = computed(() => {
+    return new Set(companies.value.filter(c => c.status === 'active').map(c => c.company_id));
+});
+
+function canChange(job) {
+    return !props.isAdmin && job.payment_id === null && activeCompanyIds.value.has(job.company_id);
+}
 
 // A new filter opens every matching group again
 watch(filter, () => {

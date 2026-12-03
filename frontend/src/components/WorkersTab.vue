@@ -1,135 +1,117 @@
 <template>
     <div>
-        <form class="card mb-4" novalidate @submit.prevent="addWorker">
-            <div class="card-header">{{ $t('workers.add') }}</div>
+        <!-- Find a worker and invite them -->
+        <form class="card mb-4" novalidate @submit.prevent="invite(query)">
+            <div class="card-header">{{ $t('workers.invite') }}</div>
             <div class="card-body">
-                <div class="row g-3">
-                    <div class="col-md-6">
-                        <label for="workerUsername" class="form-label">{{ $t('common.username') }} <span class="text-danger">*</span></label>
-                        <input
-                            type="text"
-                            id="workerUsername"
-                            class="form-control"
-                            :class="{ 'is-invalid': showError('username') }"
-                            maxlength="50"
-                            v-model="username"
-                        >
-                        <ul class="invalid-feedback mb-0" v-if="showError('username')">
-                            <li>{{ fieldErrors.username }}</li>
-                        </ul>
-                    </div>
-                    <div class="col-md-6">
-                        <label for="workerPassword" class="form-label">{{ $t('password.password') }} <span class="text-danger">*</span></label>
-                        <input
-                            type="password"
-                            id="workerPassword"
-                            class="form-control"
-                            :class="{ 'is-invalid': showError('password') }"
-                            autocomplete="new-password"
-                            :maxlength="PASSWORD_MAX"
-                            v-model="password"
-                        >
-                        <div class="form-text" v-if="!showError('password')">{{ $t('workers.passwordHint', { n: PASSWORD_MIN }) }}</div>
-                        <ul class="invalid-feedback mb-0" v-if="showError('password')">
-                            <li>{{ fieldErrors.password }}</li>
-                        </ul>
-                    </div>
+                <label for="workerSearch" class="form-label">{{ $t('workers.searchLabel') }}</label>
+                <div class="input-group" :class="{ 'has-validation': inviteError }">
+                    <input
+                        type="search"
+                        id="workerSearch"
+                        class="form-control"
+                        :class="{ 'is-invalid': inviteError }"
+                        maxlength="50"
+                        autocomplete="off"
+                        :placeholder="$t('workers.searchPlaceholder')"
+                        v-model="query"
+                    >
+                    <button type="submit" class="btn btn-primary" :disabled="busy || !query.trim()">{{ $t('workers.inviteButton') }}</button>
+                    <ul class="invalid-feedback mb-0" v-if="inviteError">
+                        <li>{{ inviteError }}</li>
+                    </ul>
                 </div>
-                <button type="submit" class="btn btn-primary mt-3" :disabled="busy">
-                    <span class="spinner-border spinner-border-sm me-2" v-if="busy"></span>
-                    {{ $t('workers.add') }}
-                </button>
-                <p class="small text-body-secondary mt-3 mb-0">
-                    <i18n-t keypath="workers.loginHint" tag="span" scope="global">
-                        <template #company><strong>{{ currentUser.company_name }}</strong></template>
-                    </i18n-t>
-                </p>
+
+                <!-- Up to 5 matching accounts while typing -->
+                <ul class="list-group mt-2" v-if="results.length">
+                    <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2" v-for="user in results" :key="user.id">
+                        <span class="fw-semibold">{{ user.username }}</span>
+                        <span class="d-flex align-items-center gap-2">
+                            <span class="badge text-bg-secondary" v-if="user.status && !canInvite(user)">{{ $t(`workers.status.${user.status}`) }}</span>
+                            <button type="button" class="btn btn-sm btn-outline-primary" v-if="canInvite(user)" :disabled="busy" @click="invite(user.username)">
+                                {{ $t('workers.inviteButton') }}
+                            </button>
+                        </span>
+                    </li>
+                </ul>
+                <p class="form-text mb-0 mt-2" v-else-if="searched && query.trim()">{{ $t('workers.noMatch', { name: query.trim() }) }}</p>
+                <p class="form-text mb-0 mt-2" v-else>{{ $t('workers.searchHint') }}</p>
             </div>
         </form>
 
+        <!-- Working for the company -->
         <h2 class="h6 text-body-secondary mb-2">{{ $t('workers.list') }}</h2>
-        <p class="text-body-secondary" v-if="!activeWorkers.length">{{ $t('workers.none') }}</p>
+        <p class="text-body-secondary" v-if="!active.length">{{ $t('workers.none') }}</p>
         <ul class="list-group mb-4" v-else>
-            <li class="list-group-item" v-for="worker in activeWorkers" :key="worker.id">
-                <!-- Editing -->
-                <form class="row g-2 align-items-start" novalidate v-if="editingId === worker.id" @submit.prevent="saveEdit(worker)">
-                    <div class="col-md-6">
-                        <label :for="`editName${worker.id}`" class="form-label small mb-1">{{ $t('common.username') }} <span class="text-danger">*</span></label>
-                        <input
-                            type="text"
-                            :id="`editName${worker.id}`"
-                            class="form-control"
-                            :class="{ 'is-invalid': showEditError('username') }"
-                            maxlength="50"
-                            v-model="editName"
-                        >
-                        <ul class="invalid-feedback mb-0" v-if="showEditError('username')">
-                            <li>{{ editErrors.username }}</li>
-                        </ul>
-                    </div>
-                    <div class="col-md-6">
-                        <label :for="`editPassword${worker.id}`" class="form-label small mb-1">{{ $t('workers.newPassword') }}</label>
-                        <input
-                            type="password"
-                            :id="`editPassword${worker.id}`"
-                            class="form-control"
-                            :class="{ 'is-invalid': showEditError('password') }"
-                            autocomplete="new-password"
-                            :maxlength="PASSWORD_MAX"
-                            :placeholder="$t('workers.keepPassword')"
-                            v-model="editPassword"
-                        >
-                        <ul class="invalid-feedback mb-0" v-if="showEditError('password')">
-                            <li>{{ editErrors.password }}</li>
-                        </ul>
-                        <div class="form-text" v-else-if="editPassword">{{ $t('workers.newPasswordHint') }}</div>
-                    </div>
-                    <div class="col-12 d-flex gap-2">
-                        <button type="submit" class="btn btn-primary btn-sm" :disabled="busy">{{ $t('common.save') }}</button>
-                        <button type="button" class="btn btn-outline-secondary btn-sm" :disabled="busy" @click="cancelEdit">{{ $t('common.cancel') }}</button>
-                    </div>
-                </form>
-
-                <!-- Viewing -->
-                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2" v-else>
-                    <div>
-                        <div class="fw-semibold">{{ worker.username }}</div>
-                        <small class="text-body-secondary">{{ worker.email || $t('common.noEmail') }}</small>
-                    </div>
-                    <div class="d-flex flex-wrap align-items-center gap-2">
-                        <span class="badge text-bg-danger" v-if="!worker.has_password" :title="$t('workers.noPasswordHint')">{{ $t('workers.noPassword') }}</span>
-                        <span class="badge text-bg-warning" v-if="unpaidOf(worker.id).length">
-                            {{ $t('workers.unpaid', { n: unpaidOf(worker.id).length, total: formatTotals(unpaidOf(worker.id)) }) }}
-                        </span>
-                        <span class="badge text-bg-secondary" v-else>{{ $t('workers.nothingUnpaid') }}</span>
-                        <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="startEdit(worker)">{{ $t('workers.edit') }}</button>
-                        <ConfirmButton
-                            button-class="btn btn-sm btn-outline-danger"
-                            :title="$t('workers.removeHint')"
-                            :disabled="busy"
-                            @confirm="removeWorker(worker)"
-                        >
-                            {{ $t('workers.remove') }}
-                        </ConfirmButton>
-                    </div>
+            <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2" v-for="worker in active" :key="worker.id">
+                <div class="fw-semibold">{{ worker.username }}</div>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="badge text-bg-warning" v-if="unpaidOf(worker.id).length">
+                        {{ $t('workers.unpaid', { n: unpaidOf(worker.id).length, total: formatTotals(unpaidOf(worker.id)) }) }}
+                    </span>
+                    <span class="badge text-bg-secondary" v-else>{{ $t('workers.nothingUnpaid') }}</span>
+                    <ConfirmButton
+                        button-class="btn btn-sm btn-outline-danger"
+                        :title="$t('workers.removeHint')"
+                        :disabled="busy"
+                        @confirm="act(worker, api.removeWorker, 'workers.removedMessage', 'workers.errRemove')"
+                    >
+                        {{ $t('workers.remove') }}
+                    </ConfirmButton>
                 </div>
             </li>
         </ul>
 
-        <template v-if="removedWorkers.length">
-            <h2 class="h6 text-body-secondary mb-1">{{ $t('workers.removedTitle') }}</h2>
-            <p class="small text-body-secondary mb-2">{{ $t('workers.removedHint') }}</p>
-            <ul class="list-group">
-                <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2" v-for="worker in removedWorkers" :key="worker.id">
+        <!-- Invites waiting for an answer -->
+        <template v-if="invited.length">
+            <h2 class="h6 text-body-secondary mb-2">{{ $t('workers.invitedTitle') }}</h2>
+            <ul class="list-group mb-4">
+                <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2" v-for="worker in invited" :key="worker.id">
                     <div>
-                        <div class="fw-semibold text-body-secondary">{{ worker.username }}</div>
-                        <small class="text-body-secondary">{{ worker.email || $t('common.noEmail') }}</small>
+                        <div class="fw-semibold">{{ worker.username }}</div>
+                        <small class="text-body-secondary">
+                            {{ $t('workers.invitedOn', { date: formatDateTime(worker.invited_at) }) }}
+                            <template v-if="worker.reminded_at"> · {{ $t('workers.remindedOn', { date: formatDateTime(worker.reminded_at) }) }}</template>
+                        </small>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <button
+                            type="button"
+                            class="btn btn-sm btn-outline-secondary"
+                            v-if="!worker.reminded_at"
+                            :title="$t('workers.remindHint')"
+                            :disabled="busy"
+                            @click="act(worker, api.remindWorker, 'workers.remindedMessage', 'workers.errRemind')"
+                        >
+                            {{ $t('workers.remind') }}
+                        </button>
+                        <ConfirmButton
+                            button-class="btn btn-sm btn-outline-danger"
+                            :disabled="busy"
+                            @confirm="act(worker, api.cancelInvite, 'workers.cancelledMessage', 'workers.errCancel')"
+                        >
+                            {{ $t('workers.cancelInvite') }}
+                        </ConfirmButton>
+                    </div>
+                </li>
+            </ul>
+        </template>
+
+        <!-- Former workers and refused invites -->
+        <template v-if="former.length">
+            <h2 class="h6 text-body-secondary mb-1">{{ $t('workers.formerTitle') }}</h2>
+            <p class="small text-body-secondary mb-2">{{ $t('workers.formerHint') }}</p>
+            <ul class="list-group">
+                <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2" v-for="worker in former" :key="worker.id">
+                    <div class="text-body-secondary">
+                        <span class="fw-semibold">{{ worker.username }}</span>
+                        <small class="ms-2">{{ $t(`workers.status.${worker.status}`) }}</small>
                     </div>
                     <div class="d-flex flex-wrap align-items-center gap-2">
                         <span class="badge text-bg-warning" v-if="unpaidOf(worker.id).length">
                             {{ $t('workers.unpaid', { n: unpaidOf(worker.id).length, total: formatTotals(unpaidOf(worker.id)) }) }}
                         </span>
-                        <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="restoreWorker(worker)">{{ $t('workers.restore') }}</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="invite(worker.username)">{{ $t('workers.inviteAgain') }}</button>
                     </div>
                 </li>
             </ul>
@@ -138,193 +120,140 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { t } from '../i18n.js';
-import { PASSWORD_MAX, PASSWORD_MIN, currentUser, formatTotals, jobs, run, successMessage, workers } from '../store.js';
+import { error, formatDateTime, formatTotals, jobs, run, successMessage, workers } from '../store.js';
 import ConfirmButton from './ConfirmButton.vue';
 
-const username = ref('');
-const password = ref('');
-const submitted = ref(false);
+const SEARCH_DELAY_MS = 250;
+// What the server's "can't invite" answers mean
+const INVITE_ERRORS = {
+    user_not_found: 'workers.errNotFound',
+    already_member: 'workers.errAlreadyMember',
+    already_invited: 'workers.errAlreadyInvited',
+    refused_recently: 'workers.errRefusedRecently',
+    blocked: 'workers.errBlocked',
+};
+
 const busy = ref(false);
-const takenName = ref(''); // username the server said is already used
+const query = ref('');
+const results = ref([]);
+const searched = ref(false); // a search for the current text has come back
+const inviteError = ref('');
+let searchTimer = null;
+let searchNumber = 0;
 
-const fieldErrors = computed(() => {
-    const errors = {};
-    const name = username.value.trim();
-    if (name === '') {
-        errors.username = t('common.required');
+// ---------- Search while typing ----------
+
+watch(query, value => {
+    inviteError.value = '';
+    searched.value = false;
+    clearTimeout(searchTimer);
+    const text = value.trim();
+    if (!text) {
+        results.value = [];
+        return;
     }
-    else if (takenName.value && name.toLowerCase() === takenName.value.toLowerCase()) {
-        errors.username = t('common.usernameTaken');
-    }
-    if (password.value === '') {
-        errors.password = t('common.required');
-    }
-    else if (password.value.length < PASSWORD_MIN) {
-        errors.password = t('password.tooShort', { n: PASSWORD_MIN });
-    }
-    return errors;
+    searchTimer = setTimeout(() => {
+        search(text);
+    }, SEARCH_DELAY_MS);
 });
 
-watch(username, () => {
-    takenName.value = '';
-});
-
-function showError(field) {
-    return submitted.value && fieldErrors.value[field] !== undefined;
+async function search(text) {
+    const number = ++searchNumber;
+    try {
+        const found = await api.searchUsers(text);
+        // An older search that comes back late doesn't replace a newer one
+        if (number === searchNumber) {
+            results.value = found;
+            searched.value = true;
+        }
+    }
+    catch (e) {
+        console.error(e);
+    }
 }
+
+onBeforeUnmount(() => {
+    clearTimeout(searchTimer);
+});
+
+// Invited again: after a refusal (the server checks the 7 days), after leaving, or after being removed
+function canInvite(user) {
+    return user.status === null || ['refused', 'left', 'removed', 'cancelled'].includes(user.status);
+}
+
+// ---------- Lists ----------
+
+const active = computed(() => {
+    return workers.value.filter(w => w.status === 'active');
+});
+
+const invited = computed(() => {
+    return workers.value.filter(w => w.status === 'invited');
+});
+
+const former = computed(() => {
+    return workers.value.filter(w => ['left', 'removed', 'refused'].includes(w.status));
+});
 
 function unpaidOf(workerId) {
     return jobs.value.filter(job => job.worker_id === workerId && job.payment_id === null);
 }
 
-async function addWorker() {
-    submitted.value = true;
-    successMessage.value = '';
-    if (Object.keys(fieldErrors.value).length > 0) {
-        return;
-    }
-    busy.value = true;
-    const name = username.value.trim();
-    await run(async () => {
-        try {
-            const worker = await api.createWorker({ username: name, password: password.value });
-            workers.value = [...workers.value, worker].sort((a, b) => a.username.localeCompare(b.username));
-            successMessage.value = t('workers.added', { name: worker.username });
-            username.value = '';
-            password.value = '';
-            submitted.value = false;
-        }
-        catch (e) {
-            if (e.status === 409) {
-                takenName.value = name; // shown under the field instead of as an alert
-                return;
-            }
-            throw e;
-        }
-    }, t('workers.errAdd'));
-    busy.value = false;
-}
-
-// ---------- Listing ----------
-
-function byName(a, b) {
-    return a.username.localeCompare(b.username);
-}
-
-const activeWorkers = computed(() => {
-    return workers.value.filter(w => w.active).sort(byName);
-});
-
-const removedWorkers = computed(() => {
-    return workers.value.filter(w => !w.active).sort(byName);
-});
-
-// Replace one worker in the shared list (and keep their name on their jobs in step)
 function replaceWorker(updated) {
-    workers.value = workers.value.map(w => (w.id === updated.id ? updated : w));
-    for (const job of jobs.value) {
-        if (job.worker_id === updated.id) {
-            job.worker_name = updated.username;
-        }
-    }
+    const others = workers.value.filter(w => w.id !== updated.id);
+    workers.value = [...others, updated].sort((a, b) => a.username.localeCompare(b.username));
 }
 
-// ---------- Editing ----------
+// ---------- Actions ----------
 
-const editingId = ref(null);
-const editName = ref('');
-const editPassword = ref(''); // empty = keep the current password
-const editSubmitted = ref(false);
-const editTakenName = ref('');
-
-const editErrors = computed(() => {
-    const errors = {};
-    const name = editName.value.trim();
-    if (name === '') {
-        errors.username = t('common.required');
-    }
-    else if (editTakenName.value && name.toLowerCase() === editTakenName.value.toLowerCase()) {
-        errors.username = t('common.usernameTaken');
-    }
-    if (editPassword.value !== '' && editPassword.value.length < PASSWORD_MIN) {
-        errors.password = t('password.tooShort', { n: PASSWORD_MIN });
-    }
-    return errors;
-});
-
-watch(editName, () => {
-    editTakenName.value = '';
-});
-
-function showEditError(field) {
-    return editSubmitted.value && editErrors.value[field] !== undefined;
-}
-
-function startEdit(worker) {
-    editingId.value = worker.id;
-    editName.value = worker.username;
-    editPassword.value = '';
-    editSubmitted.value = false;
-    editTakenName.value = '';
-    successMessage.value = '';
-}
-
-function cancelEdit() {
-    editingId.value = null;
-}
-
-async function saveEdit(worker) {
-    editSubmitted.value = true;
-    if (Object.keys(editErrors.value).length > 0) {
+async function invite(username) {
+    const name = username.trim();
+    if (!name) {
         return;
     }
     busy.value = true;
-    const name = editName.value.trim();
+    inviteError.value = '';
+    successMessage.value = '';
     await run(async () => {
         try {
-            let updated = await api.updateWorker(worker.id, { username: name });
-            if (editPassword.value !== '') {
-                updated = await api.setWorkerPassword(worker.id, editPassword.value);
-            }
-            replaceWorker(updated);
-            editPassword.value = '';
-            editingId.value = null;
-            successMessage.value = t('workers.updated', { name: updated.username });
+            const member = await api.inviteWorker(name);
+            replaceWorker(member);
+            successMessage.value = t('workers.invitedMessage', { name: member.username });
+            query.value = '';
         }
         catch (e) {
-            if (e.status === 409) {
-                editTakenName.value = name;
+            if (INVITE_ERRORS[e.detail]) {
+                // Shown under the search field instead of as an alert
+                inviteError.value = t(INVITE_ERRORS[e.detail], { name });
                 return;
             }
             throw e;
         }
-    }, t('workers.errUpdate'));
+    }, t('workers.errInvite'));
     busy.value = false;
 }
 
-// ---------- Removing and restoring ----------
-
-async function removeWorker(worker) {
+async function act(worker, action, messageKey, failKey) {
     busy.value = true;
     successMessage.value = '';
     await run(async () => {
-        replaceWorker(await api.removeWorker(worker.id));
-        successMessage.value = t('workers.removedMessage', { name: worker.username });
-    }, t('workers.errRemove'));
-    busy.value = false;
-}
-
-async function restoreWorker(worker) {
-    busy.value = true;
-    successMessage.value = '';
-    await run(async () => {
-        replaceWorker(await api.restoreWorker(worker.id));
-        successMessage.value = t('workers.restoredMessage', { name: worker.username });
-    }, t('workers.errRestore'));
+        try {
+            replaceWorker(await action(worker.id));
+            successMessage.value = t(messageKey, { name: worker.username });
+        }
+        catch (e) {
+            if (e.status === 409) {
+                // The worker answered meanwhile: show what is true now
+                workers.value = await api.listWorkers();
+                error.value = t('workers.statusChanged', { name: worker.username });
+                return;
+            }
+            throw e;
+        }
+    }, t(failKey));
     busy.value = false;
 }
 </script>
-

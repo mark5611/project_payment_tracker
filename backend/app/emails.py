@@ -33,6 +33,7 @@ from .models import (
 
 UNDO_DELAY = timedelta(minutes=5)
 VERIFY_VALID_FOR = timedelta(hours=24)
+RESET_VALID_FOR = timedelta(hours=1)
 # Summary times (hourly / daily) are counted in this time zone
 TIME_ZONE = ZoneInfo(os.environ.get("APP_TIMEZONE", "Europe/Budapest"))
 MAX_DETAIL_LABELS = 3
@@ -48,6 +49,9 @@ TEXTS = {
     Language.EN: {
         "hi": "Hi {name},",
         "verify_subject": "Confirm your email address",
+        "reset_subject": "Reset your Settled password",
+        "reset_body": "Someone (hopefully you) asked to reset the password of the Settled account {name}. Open this link to choose a new password. The link works for 1 hour.",
+        "reset_ignore": "If you didn't ask for this, you can ignore this email: your password stays the same.",
         "verify_body": "Open this link to confirm {email} as your Settled email address. The link works for 24 hours.",
         "verify_ignore": "If you didn't ask for this, you can ignore this email.",
         "paid_subject": ("1 job marked as paid", "{n} jobs marked as paid"),
@@ -70,6 +74,9 @@ TEXTS = {
     Language.DE: {
         "hi": "Hallo {name},",
         "verify_subject": "Bestätigen Sie Ihre E-Mail-Adresse",
+        "reset_subject": "Settled-Passwort zurücksetzen",
+        "reset_body": "Jemand (hoffentlich Sie) möchte das Passwort des Settled-Kontos {name} zurücksetzen. Öffnen Sie diesen Link, um ein neues Passwort zu wählen. Der Link ist 1 Stunde gültig.",
+        "reset_ignore": "Wenn Sie das nicht angefordert haben, können Sie diese E-Mail ignorieren: Ihr Passwort bleibt unverändert.",
         "verify_body": "Öffnen Sie diesen Link, um {email} als Ihre Settled-E-Mail-Adresse zu bestätigen. Der Link ist 24 Stunden gültig.",
         "verify_ignore": "Wenn Sie das nicht angefordert haben, können Sie diese E-Mail ignorieren.",
         "paid_subject": ("1 Auftrag als bezahlt markiert", "{n} Aufträge als bezahlt markiert"),
@@ -92,6 +99,9 @@ TEXTS = {
     Language.HU: {
         "hi": "Kedves {name}!",
         "verify_subject": "Erősítse meg e-mail-címét",
+        "reset_subject": "Settled-jelszó visszaállítása",
+        "reset_body": "Valaki (remélhetőleg Ön) a(z) {name} Settled-fiók jelszavának visszaállítását kérte. Nyissa meg ezt a linket új jelszó választásához. A link 1 óráig érvényes.",
+        "reset_ignore": "Ha nem Ön kérte, nyugodtan hagyja figyelmen kívül ezt az e-mailt: a jelszava nem változik.",
         "verify_body": "Nyissa meg ezt a linket, hogy megerősítse a(z) {email} címet Settled e-mail-címeként. A link 24 óráig érvényes.",
         "verify_ignore": "Ha nem Ön kérte, nyugodtan hagyja figyelmen kívül ezt az e-mailt.",
         "paid_subject": ("1 munka kifizetve", "{n} munka kifizetve"),
@@ -244,11 +254,19 @@ def verification_mail(user: User, email: str, link: str) -> mailer.Mail:
     return mailer.Mail(to=email, subject=text(user, "verify_subject"), text=body_text, html=body_html)
 
 
+def reset_mail(user: User, link: str) -> mailer.Mail:
+    body_text, body_html = layout(
+        user, [text(user, "reset_body", name=user.username)], "", "", None,
+        link=link, link_label=text(user, "reset_subject"), after=[text(user, "reset_ignore")],
+    )
+    return mailer.Mail(to=user.email, subject=text(user, "reset_subject"), text=body_text, html=body_html)
+
+
 def payment_mail(session: Session, user: User, payment: Payment) -> mailer.Mail | None:
     jobs = session.exec(select(Job).where(Job.payment_id == payment.id)).all()
     if not jobs:
         return None
-    company = session.get(Company, user.company_id)
+    company = session.get(Company, payment.company_id)
     n = len(jobs)
     rows_html, rows_text = table([(text(user, "total"), format_totals(jobs))])
     link = unsubscribe_url(session, user)
@@ -285,7 +303,7 @@ def job_mail(session: Session, user: User, job: Job) -> mailer.Mail:
 
 
 def digest_mail(session: Session, user: User, jobs: list[Job], hourly: bool) -> mailer.Mail:
-    names = {u.id: u.username for u in session.exec(select(User).where(User.company_id == user.company_id)).all()}
+    names = {u.id: u.username for u in session.exec(select(User).where(col(User.id).in_({j.worker_id for j in jobs}))).all()}
     shown = jobs[:MAX_DIGEST_JOBS]
     labels = job_labels(session, [job.id for job in shown])
     by_worker: dict[int, list[Job]] = defaultdict(list)
@@ -330,9 +348,9 @@ def cancel_payment(session: Session, payment_id: int) -> None:
     session.exec(delete(OutboxEmail).where(OutboxEmail.payment_id == payment_id))
 
 
-def queue_job(session: Session, job: Job, company_id: int) -> None:
+def queue_job(session: Session, job: Job) -> None:
     """Admins who want one email per entry get one; summary admins pick the job up from its created_at."""
-    admins = session.exec(select(User).where(User.company_id == company_id, User.role == Role.ADMIN)).all()
+    admins = session.exec(select(User).where(User.company_id == job.company_id, User.role == Role.ADMIN)).all()
     for admin in admins:
         if wants_email(admin) and admin.notify_style == NotifyStyle.EACH:
             session.add(OutboxEmail(user_id=admin.id, kind=EmailKind.JOB, job_id=job.id,
@@ -383,10 +401,9 @@ def schedule_digests(session: Session, current: datetime) -> None:
 
 
 def digest_jobs(session: Session, user: User, start: datetime, end: datetime) -> list[Job]:
-    workers = session.exec(select(User.id).where(User.company_id == user.company_id, User.role == Role.WORKER)).all()
     return session.exec(
         select(Job)
-        .where(col(Job.worker_id).in_(list(workers)), Job.created_at > start, Job.created_at <= end)
+        .where(Job.company_id == user.company_id, Job.created_at > start, Job.created_at <= end)
         .order_by(Job.created_at)
     ).all()
 

@@ -88,6 +88,15 @@ export const api = {
     register(data) {
         return request('POST', '/api/auth/register', data);
     },
+    registerWorker(data) {
+        return request('POST', '/api/auth/register-worker', data);
+    },
+    forgotPassword(username) {
+        return request('POST', '/api/auth/forgot', { username });
+    },
+    resetPassword(token, password) {
+        return request('POST', '/api/auth/reset', { token, password });
+    },
     login(data) {
         return request('POST', '/api/auth/login', data);
     },
@@ -121,20 +130,37 @@ export const api = {
     listWorkers() {
         return request('GET', '/api/workers');
     },
-    createWorker(data) {
-        return request('POST', '/api/workers', data);
+    // Admins: up to 5 worker accounts whose username contains the text
+    searchUsers(text) {
+        return request('GET', `/api/users/search?q=${encodeURIComponent(text)}`);
     },
-    updateWorker(id, data) {
-        return request('PATCH', `/api/workers/${id}`, data);
+    inviteWorker(username) {
+        return request('POST', '/api/workers/invite', { username });
     },
-    setWorkerPassword(id, password) {
-        return request('POST', `/api/workers/${id}/password`, { password });
+    remindWorker(id) {
+        return request('POST', `/api/workers/${id}/remind`);
+    },
+    cancelInvite(id) {
+        return request('POST', `/api/workers/${id}/cancel-invite`);
     },
     removeWorker(id) {
         return request('POST', `/api/workers/${id}/remove`);
     },
-    restoreWorker(id) {
-        return request('POST', `/api/workers/${id}/restore`);
+    // Workers: their invites and companies
+    listCompanies() {
+        return request('GET', '/api/companies');
+    },
+    acceptInvite(companyId) {
+        return request('POST', `/api/companies/${companyId}/accept`);
+    },
+    refuseInvite(companyId, block) {
+        return request('POST', `/api/companies/${companyId}/refuse${block ? '?block=true' : ''}`);
+    },
+    leaveCompany(companyId) {
+        return request('POST', `/api/companies/${companyId}/leave`);
+    },
+    unblockCompany(companyId) {
+        return request('POST', `/api/companies/${companyId}/unblock`);
     },
     listJobs() {
         return request('GET', '/api/jobs');

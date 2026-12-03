@@ -13,21 +13,29 @@ from .auth import (
     as_utc,
     clean_email,
     email_limiter,
+    end_all_sign_ins,
+    find_user,
     hash_token,
+    issue_token,
+    limit_forgot,
     limit_links,
     now,
     to_me,
 )
 from .models import (
     AccountUpdate,
-    Company,
     EmailChange,
     EmailVerification,
+    ForgotIn,
+    LoginResult,
     Me,
+    PasswordReset,
+    ResetIn,
     Role,
     TokenIn,
     User,
 )
+from .passwords import hash_password
 
 router = APIRouter()
 
@@ -35,7 +43,7 @@ EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
 def me_of(session: Session, user: User) -> Me:
-    return to_me(user, session.get(Company, user.company_id))
+    return to_me(user)
 
 
 def start_verification(session: Session, user: User, email: str, background: BackgroundTasks) -> None:
@@ -140,3 +148,36 @@ def unsubscribe(data: TokenIn, session: SessionDep):
 def unsubscribe_one_click(token: str, session: SessionDep):
     """The "Unsubscribe" button mail apps show (List-Unsubscribe-Post)."""
     unsubscribe_user(session, token)
+
+
+# ---------- Forgotten password ----------
+
+@router.post("/api/auth/forgot", status_code=204, dependencies=[Depends(limit_forgot)])
+def forgot_password(data: ForgotIn, session: SessionDep, background: BackgroundTasks):
+    """Emails a reset link to the account's confirmed address. The answer is the same whether or not the
+    account exists or has an address, so it can't be used to find out about accounts."""
+    user = find_user(session, data.username)
+    if user is None or not user.active or not user.email:
+        return
+    email_limiter.check_key(f"user:{user.id}")
+    session.exec(delete(PasswordReset).where(PasswordReset.user_id == user.id))
+    token = secrets.token_urlsafe(32)
+    session.add(PasswordReset(token_hash=hash_token(token), user_id=user.id, expires_at=now() + emails.RESET_VALID_FOR))
+    session.commit()
+    background.add_task(mailer.send_quietly, emails.reset_mail(user, f"{mailer.APP_URL}/?reset={token}"))
+
+
+@router.post("/api/auth/reset", response_model=LoginResult, dependencies=[Depends(limit_links)])
+def reset_password(data: ResetIn, session: SessionDep):
+    """Opened from the reset link: sets the new password, ends every other sign-in and signs in here."""
+    row = session.get(PasswordReset, hash_token(data.token))
+    if row is None or as_utc(row.expires_at) < now():
+        raise HTTPException(status_code=400, detail="invalid_or_expired")
+    user = session.get(User, row.user_id)
+    user.password_hash = hash_password(data.password)
+    session.add(user)
+    session.exec(delete(PasswordReset).where(PasswordReset.user_id == user.id))
+    end_all_sign_ins(session, user.id)
+    token = issue_token(session, user)
+    session.commit()
+    return LoginResult(token=token, user=to_me(user))

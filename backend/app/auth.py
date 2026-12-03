@@ -1,4 +1,4 @@
-"""Sign-in with company name + username + password (passwords are hashed, see passwords.py).
+"""Sign-in with username + password (usernames are unique across the app) (passwords are hashed, see passwords.py).
 
 Tokens:
 - Only a SHA-256 hash is stored in the database.
@@ -21,7 +21,7 @@ from sqlmodel import Session, delete, select
 from .db import get_session
 from sqlalchemy.orm import object_session
 
-from .models import AuthToken, Company, EmailVerification, Me, Role, User, UserRead
+from .models import AuthToken, Company, EmailVerification, Me, Membership, MembershipStatus, Role, User, UserRead
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -118,7 +118,11 @@ def pending_email(user: User) -> str | None:
     return row.email if row is not None else None
 
 
-def to_me(user: User, company: Company) -> Me:
+def to_me(user: User, company: Company | None = None) -> Me:
+    """The signed-in account. Admins get their company; workers see theirs on the Companies tab."""
+    if company is None and user.company_id is not None:
+        session = object_session(user)
+        company = session.get(Company, user.company_id) if session is not None else None
     return Me(
         id=user.id,
         username=user.username,
@@ -126,8 +130,8 @@ def to_me(user: User, company: Company) -> Me:
         role=user.role,
         active=user.active,
         has_password=user.password_hash is not None,
-        company_id=company.id,
-        company_name=company.name,
+        company_id=company.id if company is not None else None,
+        company_name=company.name if company is not None else None,
         language=user.language,
         notify=user.notify,
         notify_style=user.notify_style,
@@ -188,6 +192,33 @@ def find_company(session: Session, company_name: str) -> Company | None:
     return session.exec(select(Company).where(Company.name_key == name_key(company_name))).first()
 
 
+def find_user(session: Session, username: str) -> User | None:
+    return session.exec(select(User).where(User.username_key == name_key(username))).first()
+
+
+def membership(session: Session, company_id: int, user_id: int) -> Membership | None:
+    return session.exec(
+        select(Membership).where(Membership.company_id == company_id, Membership.user_id == user_id)
+    ).first()
+
+
+def active_company_ids(session: Session, user: User) -> list[int]:
+    """Companies a worker can make entries for."""
+    return list(session.exec(
+        select(Membership.company_id).where(Membership.user_id == user.id, Membership.status == MembershipStatus.ACTIVE)
+    ).all())
+
+
+def visible_company_ids(session: Session, user: User) -> list[int]:
+    """Companies whose data this user sees: an admin's own; for a worker, every company they ever joined
+    (after leaving they still see their own past jobs there)."""
+    if user.role == Role.ADMIN:
+        return [user.company_id] if user.company_id is not None else []
+    return list(session.exec(
+        select(Membership.company_id).where(Membership.user_id == user.id, Membership.joined_at.is_not(None))
+    ).all())
+
+
 # ---------- Rate limiting for login and company creation ----------
 
 LOCAL_ADDRESSES = {"127.0.0.1", "::1"}
@@ -245,6 +276,10 @@ email_limiter = RateLimiter(limit=5, window=3600)
 link_limiter = RateLimiter(limit=20, window=60)
 # Changing your password checks the current one, so it gets a limit too
 password_change_limiter = RateLimiter(limit=10, window=60)
+# "Forgot password" emails, per address
+forgot_limiter = RateLimiter(limit=5, window=600)
+# Username search while inviting (one request per typed letter)
+search_limiter = RateLimiter(limit=120, window=60)
 
 
 def limit_login(request: Request) -> None:
@@ -261,3 +296,11 @@ def limit_register(request: Request) -> None:
 
 def limit_links(request: Request) -> None:
     link_limiter.check(request)
+
+
+def limit_forgot(request: Request) -> None:
+    forgot_limiter.check(request)
+
+
+def limit_search(request: Request) -> None:
+    search_limiter.check(request)

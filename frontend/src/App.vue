@@ -23,6 +23,9 @@
                             <span class="badge rounded-pill text-bg-warning ms-1" v-if="tab.id === 'completed' && unpaidCount">
                                 {{ unpaidCount }}
                             </span>
+                            <span class="badge rounded-pill text-bg-warning ms-1" v-if="tab.id === 'companies' && inviteCount" :title="$t('companies.invitesWaiting', inviteCount)">
+                                {{ inviteCount }}
+                            </span>
                         </button>
                     </li>
                 </ul>
@@ -30,7 +33,8 @@
                     <div class="text-end lh-sm">
                         <div class="fw-semibold">{{ currentUser.username }}</div>
                         <small class="text-body-secondary">
-                            {{ currentUser.company_name }} · {{ isAdmin ? $t('app.admin') : $t('app.worker') }}
+                            <template v-if="isAdmin">{{ currentUser.company_name }} · {{ $t('app.admin') }}</template>
+                            <template v-else>{{ $t('app.worker') }}</template>
                         </small>
                     </div>
                     <button type="button" class="btn btn-sm btn-outline-secondary" @click="openAccount(false)">{{ $t('account.title') }}</button>
@@ -52,6 +56,7 @@
 
             <NewEntry v-if="activeTab === 'entry'" />
             <WorkersTab v-else-if="activeTab === 'workers'" />
+            <CompaniesTab v-else-if="activeTab === 'companies'" />
             <CompletedJobs v-else :is-admin="isAdmin" />
 
             <AccountModal v-if="showAccount" :start-with-password="accountStartsWithPassword" @close="showAccount = false" />
@@ -62,6 +67,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
 import AccountModal from './components/AccountModal.vue';
+import CompaniesTab from './components/CompaniesTab.vue';
 import CompletedJobs from './components/CompletedJobs.vue';
 import LoginPage from './components/LoginPage.vue';
 import NewEntry from './components/NewEntry.vue';
@@ -71,6 +77,7 @@ import WorkersTab from './components/WorkersTab.vue';
 import {
     checkingLogin,
     clearMessages,
+    companies,
     currentUser,
     error,
     jobs,
@@ -84,6 +91,7 @@ const TABS = [
     { id: 'entry', label: 'tabs.entry', roles: ['worker'] },
     { id: 'completed', label: 'tabs.completed', roles: ['worker', 'admin'] },
     { id: 'workers', label: 'tabs.workers', roles: ['admin'] },
+    { id: 'companies', label: 'tabs.companies', roles: ['worker'] },
 ];
 // Where each role lands after logging in
 const HOME_TAB = { worker: 'entry', admin: 'completed' };
@@ -104,6 +112,11 @@ const isAdmin = computed(() => {
 const visibleTabs = computed(() => {
     const role = currentUser.value?.role;
     return TABS.filter(tab => tab.roles.includes(role));
+});
+
+// Workers: invites waiting for an answer (a reminder shows the same way)
+const inviteCount = computed(() => {
+    return companies.value.filter(c => c.status === 'invited').length;
 });
 
 const unpaidCount = computed(() => {

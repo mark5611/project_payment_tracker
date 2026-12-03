@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from sqlmodel import Session, col, select
 
-from . import account, changes, edits, emails, web
+from . import account, changes, edits, emails, members, web
 from .settings import PRODUCTION
 
 from .auth import (
@@ -15,20 +15,22 @@ from .auth import (
     CurrentUser,
     SessionDep,
     WorkerUser,
+    active_company_ids,
     clean_email,
     clean_name,
     find_company,
-    end_all_sign_ins,
+    find_user,
     end_other_sign_ins,
     issue_token,
     limit_login,
     limit_password_change,
     limit_register,
+    membership,
     name_key,
     now,
     rotate_token,
     to_me,
-    to_user_read,
+    visible_company_ids,
 )
 from .passwords import DUMMY_HASH, MIN_LENGTH as PASSWORD_MIN, hash_password, verify_password
 from .models import (
@@ -42,7 +44,6 @@ from .models import (
     LoginIn,
     LoginResult,
     PasswordChange,
-    PasswordSet,
     Me,
     Payment,
     PaymentCreate,
@@ -54,9 +55,7 @@ from .models import (
     SavedDetail,
     SavedDetailRead,
     User,
-    UserRead,
-    WorkerCreate,
-    WorkerUpdate,
+    WorkerRegister,
 )
 
 @asynccontextmanager
@@ -81,35 +80,27 @@ app = FastAPI(
     openapi_url=None if PRODUCTION else "/openapi.json",
 )
 app.include_router(account.router)
+app.include_router(members.router)
 web.add_security_headers(app)
 
 
 # ---------- Helpers ----------
 
-def company_user_ids(session: Session, company_id: int) -> dict[int, str]:
-    """id -> username for everyone in the company."""
-    users = session.exec(select(User).where(User.company_id == company_id)).all()
-    return {u.id: u.username for u in users}
-
-
-def username_taken(session: Session, company_id: int, username: str, except_id: int | None = None) -> bool:
-    other = session.exec(
-        select(User).where(User.company_id == company_id, User.username_key == name_key(username))
-    ).first()
-    return other is not None and other.id != except_id
-
-
 def get_company_worker(session: Session, admin: User, worker_id: int) -> User:
+    """A worker who has joined the admin's company at some point (they may have left or been removed since:
+    their jobs stay with the company and can still be paid)."""
     worker = session.get(User, worker_id)
-    if worker is None or worker.company_id != admin.company_id or worker.role != Role.WORKER:
+    row = membership(session, admin.company_id, worker_id) if worker is not None else None
+    if worker is None or worker.role != Role.WORKER or row is None or row.joined_at is None:
         raise HTTPException(status_code=404, detail="Worker not found")
     return worker
 
 
-def to_job_read(job: Job, details: list[JobDetail], worker_name: str) -> JobRead:
+def to_job_read(job: Job, details: list[JobDetail], worker_name: str, company_name: str) -> JobRead:
     return JobRead(
         **job.model_dump(),
         worker_name=worker_name,
+        company_name=company_name,
         total=job.unit_price * job.quantity,
         details=[DetailIn(label=d.label, value=d.value) for d in details],
     )
@@ -126,19 +117,39 @@ def details_by_job(session: Session, job_ids: list[int]) -> dict[int, list[JobDe
     return grouped
 
 
+def company_name(session: Session, company_id: int) -> str:
+    company = session.get(Company, company_id)
+    return company.name if company is not None else ""
+
+
+def check_username_free(session: Session, username: str) -> None:
+    if find_user(session, username) is not None:
+        raise HTTPException(status_code=409, detail="username_taken")
+
+
+def save_details(session: Session, job: Job, details: list[DetailIn]) -> list[JobDetail]:
+    rows = []
+    for position, detail in enumerate(details):
+        row = JobDetail(job_id=job.id, position=position, label=detail.label.strip(), value=detail.value.strip())
+        session.add(row)
+        rows.append(row)
+    return rows
+
+
 # ---------- Sign-in ----------
 
 @app.post("/api/auth/register", response_model=LoginResult, status_code=201, dependencies=[Depends(limit_register)])
 def register_company(data: CompanyCreate, session: SessionDep, background: BackgroundTasks):
     """Creates a company and its admin, and logs the admin in. An email address gets a confirmation link."""
-    company_name = clean_name(data.company_name)
+    company_name_clean = clean_name(data.company_name)
     username = clean_name(data.username)
-    if not company_name or not username:
+    if not company_name_clean or not username:
         raise HTTPException(status_code=422, detail="Company name and username are required")
-    if find_company(session, company_name) is not None:
-        raise HTTPException(status_code=409, detail="A company with this name already exists")
+    if find_company(session, company_name_clean) is not None:
+        raise HTTPException(status_code=409, detail="company_taken")
+    check_username_free(session, username)
 
-    company = Company(name=company_name, name_key=name_key(company_name), created_at=now())
+    company = Company(name=company_name_clean, name_key=name_key(company_name_clean), created_at=now())
     session.add(company)
     session.flush()
     admin = User(
@@ -150,27 +161,44 @@ def register_company(data: CompanyCreate, session: SessionDep, background: Backg
         password_hash=hash_password(data.password),
         created_at=now(),
     )
-    session.add(admin)
+    return finish_registration(session, admin, data.email, background)
+
+
+@app.post("/api/auth/register-worker", response_model=LoginResult, status_code=201, dependencies=[Depends(limit_register)])
+def register_worker(data: WorkerRegister, session: SessionDep, background: BackgroundTasks):
+    """A worker signs up on their own; companies then invite them by username."""
+    username = clean_name(data.username)
+    if not username:
+        raise HTTPException(status_code=422, detail="Username is required")
+    check_username_free(session, username)
+    worker = User(
+        username=username,
+        username_key=name_key(username),
+        role=Role.WORKER,
+        language=data.language,
+        password_hash=hash_password(data.password),
+        created_at=now(),
+    )
+    return finish_registration(session, worker, data.email, background)
+
+
+def finish_registration(session: Session, user: User, email: str | None, background: BackgroundTasks) -> LoginResult:
+    session.add(user)
     session.flush()
-    email = clean_email(data.email)
+    email = clean_email(email)
     if email is not None:
         if not account.EMAIL_PATTERN.match(email):
             raise HTTPException(status_code=422, detail="Invalid email address")
-        account.start_verification(session, admin, email, background)
-    token = issue_token(session, admin)
+        account.start_verification(session, user, email, background)
+    token = issue_token(session, user)
     session.commit()
-    return LoginResult(token=token, user=to_me(admin, company))
+    return LoginResult(token=token, user=to_me(user))
 
 
 @app.post("/api/auth/login", response_model=LoginResult, dependencies=[Depends(limit_login)])
 def login(data: LoginIn, session: SessionDep):
-    """One error for a wrong company, username or password, so the answer doesn't reveal which accounts exist."""
-    company = find_company(session, data.company_name)
-    user = None
-    if company is not None:
-        user = session.exec(
-            select(User).where(User.company_id == company.id, User.username_key == name_key(data.username))
-        ).first()
+    """One error for a wrong username or password, so the answer doesn't reveal which accounts exist."""
+    user = find_user(session, data.username)
 
     if user is not None and user.password_hash is None:
         # An account from before passwords: the password given now becomes its password
@@ -179,14 +207,14 @@ def login(data: LoginIn, session: SessionDep):
         user.password_hash = hash_password(data.password)
         session.add(user)
     elif not verify_password(data.password, user.password_hash if user is not None else DUMMY_HASH) or user is None:
-        raise HTTPException(status_code=401, detail="Wrong company name, username or password")
+        raise HTTPException(status_code=401, detail="Wrong username or password")
 
     if not user.active:
         session.rollback()
-        raise HTTPException(status_code=403, detail="This user has been removed by the company admin")
+        raise HTTPException(status_code=403, detail="This account has been switched off")
     token = issue_token(session, user)
     session.commit()
-    return LoginResult(token=token, user=to_me(user, company))
+    return LoginResult(token=token, user=to_me(user))
 
 
 @app.post("/api/auth/password", response_model=LoginResult, dependencies=[Depends(limit_password_change)])
@@ -201,12 +229,12 @@ def change_password(data: PasswordChange, user: CurrentUser, token: CurrentToken
     new_token = rotate_token(session, token)
     session.delete(token)
     session.commit()
-    return LoginResult(token=new_token, user=to_me(user, session.get(Company, user.company_id)))
+    return LoginResult(token=new_token, user=to_me(user))
 
 
 @app.get("/api/auth/me", response_model=Me)
-def me(user: CurrentUser, session: SessionDep):
-    return to_me(user, session.get(Company, user.company_id))
+def me(user: CurrentUser):
+    return to_me(user)
 
 
 @app.post("/api/auth/refresh", response_model=LoginResult)
@@ -214,7 +242,7 @@ def refresh(user: CurrentUser, token: CurrentToken, session: SessionDep):
     """Called on every app load: swaps the token for a new one, so a copied token stops working."""
     new_token = rotate_token(session, token)
     session.commit()
-    return LoginResult(token=new_token, user=to_me(user, session.get(Company, user.company_id)))
+    return LoginResult(token=new_token, user=to_me(user))
 
 
 @app.post("/api/auth/logout", status_code=204)
@@ -223,126 +251,46 @@ def logout(user: CurrentUser, token: CurrentToken, session: SessionDep):
     session.commit()
 
 
-# ---------- Workers (admin) ----------
-
-@app.get("/api/workers", response_model=list[UserRead])
-def list_workers(admin: AdminUser, session: SessionDep):
-    workers = session.exec(
-        select(User)
-        .where(User.company_id == admin.company_id, User.role == Role.WORKER)
-        .order_by(User.username_key)
-    ).all()
-    return [to_user_read(worker) for worker in workers]
-
-
-@app.post("/api/workers", response_model=UserRead, status_code=201)
-def create_worker(data: WorkerCreate, admin: AdminUser, session: SessionDep):
-    username = clean_name(data.username)
-    if not username:
-        raise HTTPException(status_code=422, detail="Username is required")
-    if username_taken(session, admin.company_id, username):
-        raise HTTPException(status_code=409, detail="This username is already used in your company")
-    worker = User(
-        company_id=admin.company_id,
-        username=username,
-        username_key=name_key(username),
-        role=Role.WORKER,
-        password_hash=hash_password(data.password),
-        created_at=now(),
-    )
-    session.add(worker)
-    session.commit()
-    changes.bump(admin.company_id)
-    session.refresh(worker)
-    return to_user_read(worker)
-
-
-@app.patch("/api/workers/{worker_id}", response_model=UserRead)
-def update_worker(worker_id: int, data: WorkerUpdate, admin: AdminUser, session: SessionDep):
-    """Renames a worker. Their jobs show the new name. (Workers manage their own email address.)"""
-    worker = get_company_worker(session, admin, worker_id)
-    username = clean_name(data.username)
-    if not username:
-        raise HTTPException(status_code=422, detail="Username is required")
-    if username_taken(session, admin.company_id, username, except_id=worker.id):
-        raise HTTPException(status_code=409, detail="This username is already used in your company")
-    worker.username = username
-    worker.username_key = name_key(username)
-    session.add(worker)
-    session.commit()
-    changes.bump(admin.company_id)
-    session.refresh(worker)
-    return to_user_read(worker)
-
-
-@app.post("/api/workers/{worker_id}/password", response_model=UserRead)
-def set_worker_password(worker_id: int, data: PasswordSet, admin: AdminUser, session: SessionDep):
-    """Sets a new password for a worker (e.g. they forgot it). They are logged out everywhere."""
-    worker = get_company_worker(session, admin, worker_id)
-    worker.password_hash = hash_password(data.password)
-    session.add(worker)
-    end_all_sign_ins(session, worker.id)
-    session.commit()
-    changes.bump(admin.company_id)
-    session.refresh(worker)
-    return to_user_read(worker)
-
-
-@app.post("/api/workers/{worker_id}/remove", response_model=UserRead)
-def remove_worker(worker_id: int, admin: AdminUser, session: SessionDep):
-    """Removes a worker's access: they are logged out and can't log in. Their jobs and payments are kept."""
-    worker = get_company_worker(session, admin, worker_id)
-    worker.active = False
-    session.add(worker)
-    end_all_sign_ins(session, worker.id)
-    session.commit()
-    changes.bump(admin.company_id)
-    session.refresh(worker)
-    return to_user_read(worker)
-
-
-@app.post("/api/workers/{worker_id}/restore", response_model=UserRead)
-def restore_worker(worker_id: int, admin: AdminUser, session: SessionDep):
-    worker = get_company_worker(session, admin, worker_id)
-    worker.active = True
-    session.add(worker)
-    session.commit()
-    changes.bump(admin.company_id)
-    session.refresh(worker)
-    return to_user_read(worker)
-
-
 # ---------- Jobs ----------
 
 @app.get("/api/jobs", response_model=list[JobRead])
 def list_jobs(user: CurrentUser, session: SessionDep):
-    """A worker sees their own jobs; an admin sees every job in the company."""
-    names = company_user_ids(session, user.company_id)
+    """A worker sees their own jobs (in every company); an admin sees every job of their company."""
     query = select(Job).order_by(Job.completion_date.desc(), Job.id.desc())
     if user.role == Role.WORKER:
         query = query.where(Job.worker_id == user.id)
     else:
-        query = query.where(col(Job.worker_id).in_(list(names)))
+        query = query.where(Job.company_id == user.company_id)
     jobs = session.exec(query).all()
+    names = {u.id: u.username for u in session.exec(
+        select(User).where(col(User.id).in_({job.worker_id for job in jobs}))
+    ).all()}
+    companies = {c.id: c.name for c in session.exec(
+        select(Company).where(col(Company.id).in_({job.company_id for job in jobs}))
+    ).all()}
     details = details_by_job(session, [job.id for job in jobs])
-    return [to_job_read(job, details[job.id], names.get(job.worker_id, "")) for job in jobs]
+    return [
+        to_job_read(job, details[job.id], names.get(job.worker_id, ""), companies.get(job.company_id, ""))
+        for job in jobs
+    ]
 
 
 @app.post("/api/jobs", response_model=JobRead, status_code=201)
 def create_job(data: JobCreate, worker: WorkerUser, session: SessionDep):
-    job = Job.model_validate({**data.model_dump(exclude={"details"}), "worker_id": worker.id, "created_at": now()})
+    """A new entry for one of the companies the worker currently works for."""
+    if data.company_id is None or data.company_id not in active_company_ids(session, worker):
+        raise HTTPException(status_code=403, detail="not_a_member")
+    job = Job.model_validate({
+        **data.model_dump(exclude={"details"}), "worker_id": worker.id, "created_at": now(),
+    })
     session.add(job)
     session.flush()  # gives job an id
-    details = []
-    for position, detail in enumerate(data.details):
-        row = JobDetail(job_id=job.id, position=position, label=detail.label.strip(), value=detail.value.strip())
-        session.add(row)
-        details.append(row)
-    emails.queue_job(session, job, worker.company_id)
+    details = save_details(session, job, data.details)
+    emails.queue_job(session, job)
     session.commit()
-    changes.bump(worker.company_id)
+    changes.bump(job.company_id)
     session.refresh(job)
-    return to_job_read(job, details, worker.username)
+    return to_job_read(job, details, worker.username, company_name(session, job.company_id))
 
 
 @app.delete("/api/jobs/{job_id}", status_code=204)
@@ -352,13 +300,17 @@ def delete_job(job_id: int, worker: WorkerUser, session: SessionDep):
         raise HTTPException(status_code=404, detail="Job not found")
     if job.payment_id is not None:
         raise HTTPException(status_code=409, detail="Paid jobs cannot be deleted")
+    if job.company_id not in active_company_ids(session, worker):
+        # Left or removed: the company keeps the entry as it is
+        raise HTTPException(status_code=409, detail="not_member")
     for detail in session.exec(select(JobDetail).where(JobDetail.job_id == job_id)).all():
         session.delete(detail)
     emails.cancel_job(session, job_id)
     edits.stop(job_id)
+    company_id = job.company_id
     session.delete(job)
     session.commit()
-    changes.bump(worker.company_id)
+    changes.bump(company_id)
 
 
 def get_own_unpaid_job(session: Session, worker: User, job_id: int) -> Job:
@@ -367,6 +319,9 @@ def get_own_unpaid_job(session: Session, worker: User, job_id: int) -> Job:
         raise HTTPException(status_code=404, detail="Job not found")
     if job.payment_id is not None:
         raise HTTPException(status_code=409, detail="job_paid")
+    if job.company_id not in active_company_ids(session, worker):
+        # Left or removed: the company keeps the entry as it is
+        raise HTTPException(status_code=409, detail="not_member")
     return job
 
 
@@ -374,8 +329,8 @@ def get_own_unpaid_job(session: Session, worker: User, job_id: int) -> Job:
 def start_editing(job_id: int, worker: WorkerUser, session: SessionDep):
     """The edit form is open (sent when it opens and every few seconds after). While it lasts, the admin
     can't mark this worker as paid."""
-    get_own_unpaid_job(session, worker, job_id)
-    edits.start(job_id, worker.id)
+    job = get_own_unpaid_job(session, worker, job_id)
+    edits.start(job_id, worker.id, job.company_id)
 
 
 @app.delete("/api/jobs/{job_id}/editing", status_code=204)
@@ -387,33 +342,29 @@ def stop_editing(job_id: int, worker: WorkerUser, session: SessionDep):
 
 @app.put("/api/jobs/{job_id}", response_model=JobRead)
 def update_job(job_id: int, data: JobCreate, worker: WorkerUser, session: SessionDep):
-    """Saves an edited entry. Only unpaid entries can be edited. No new email is sent: an email still
-    waiting to go out is written at sending time, so it shows the edited entry."""
+    """Saves an edited entry. Only unpaid entries can be edited, and they stay with their company. No new email
+    is sent: an email still waiting to go out is written at sending time, so it shows the edited entry."""
     job = get_own_unpaid_job(session, worker, job_id)
-    for field, value in data.model_dump(exclude={"details"}).items():
+    for field, value in data.model_dump(exclude={"details", "company_id"}).items():
         setattr(job, field, value)
     job.revision += 1
     session.add(job)
     for old in session.exec(select(JobDetail).where(JobDetail.job_id == job_id)).all():
         session.delete(old)
-    details = []
-    for position, detail in enumerate(data.details):
-        row = JobDetail(job_id=job.id, position=position, label=detail.label.strip(), value=detail.value.strip())
-        session.add(row)
-        details.append(row)
+    details = save_details(session, job, data.details)
     session.commit()
     edits.stop(job_id)
-    changes.bump(worker.company_id)
+    changes.bump(job.company_id)
     session.refresh(job)
-    return to_job_read(job, details, worker.username)
+    return to_job_read(job, details, worker.username, company_name(session, job.company_id))
 
 
 # ---------- Changes ----------
 
 @app.get("/api/changes")
-def get_changes(user: CurrentUser):
+def get_changes(user: CurrentUser, session: SessionDep):
     """Open pages ask this every few seconds and reload their lists only when the version is different."""
-    return {"version": changes.version(user.company_id)}
+    return {"version": changes.version(visible_company_ids(session, user), user.id)}
 
 
 # ---------- Payments ----------
@@ -424,29 +375,29 @@ def list_payments(user: CurrentUser, session: SessionDep):
     if user.role == Role.WORKER:
         query = query.where(Payment.worker_id == user.id)
     else:
-        query = query.where(col(Payment.worker_id).in_(list(company_user_ids(session, user.company_id))))
+        query = query.where(Payment.company_id == user.company_id)
     return session.exec(query).all()
 
 
 @app.post("/api/payments", response_model=PaymentRead, status_code=201)
 def mark_worker_paid(data: PaymentCreate, admin: AdminUser, session: SessionDep):
-    """Marks every unpaid job of one worker as paid."""
+    """Marks every unpaid job a worker did for this company as paid."""
     worker = get_company_worker(session, admin, data.worker_id)
     unpaid = session.exec(
-        select(Job).where(Job.worker_id == worker.id, col(Job.payment_id).is_(None))
+        select(Job).where(Job.worker_id == worker.id, Job.company_id == admin.company_id, col(Job.payment_id).is_(None))
     ).all()
     if not unpaid:
         raise HTTPException(status_code=409, detail="This worker has no unpaid jobs")
-    # The admin saw a different number of unpaid jobs (e.g. a new entry arrived meanwhile): pay nothing,
+    # The admin saw different unpaid jobs (e.g. a new entry arrived, or one was edited, meanwhile): pay nothing,
     # so nobody pays for jobs they haven't seen
     if data.expected_count is not None and data.expected_count != len(unpaid):
         raise HTTPException(status_code=409, detail="unpaid_changed")
     if data.expected_jobs is not None and data.expected_jobs != {job.id: job.revision for job in unpaid}:
         raise HTTPException(status_code=409, detail="unpaid_changed")
     # An entry is open in an edit form: paying now could pay the old version
-    if edits.worker_is_editing(worker.id):
+    if edits.worker_is_editing(worker.id, admin.company_id):
         raise HTTPException(status_code=409, detail="worker_editing")
-    payment = Payment(worker_id=worker.id, paid_at=now())
+    payment = Payment(worker_id=worker.id, company_id=admin.company_id, paid_at=now())
     session.add(payment)
     session.flush()  # gives payment an id
     for job in unpaid:
@@ -462,9 +413,8 @@ def mark_worker_paid(data: PaymentCreate, admin: AdminUser, session: SessionDep)
 @app.delete("/api/payments/{payment_id}", status_code=204)
 def undo_payment(payment_id: int, admin: AdminUser, session: SessionDep):
     payment = session.get(Payment, payment_id)
-    if payment is None:
+    if payment is None or payment.company_id != admin.company_id:
         raise HTTPException(status_code=404, detail="Payment not found")
-    get_company_worker(session, admin, payment.worker_id)  # 404 if it's another company's
     for job in session.exec(select(Job).where(Job.payment_id == payment_id)).all():
         job.payment_id = None
         session.add(job)
